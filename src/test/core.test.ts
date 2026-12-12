@@ -5,9 +5,9 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { test } from 'node:test';
-import { identityFromOAuthAccount, identityFromProfileResponse, planLabel, writeOAuthAccount, readIdentity } from '../core/accountInfo';
+import { identityFromOAuthAccount, identityFromProfileResponse, planLabel, writeOAuthAccount, readIdentity, sameLogin } from '../core/accountInfo';
 import { FileCredentialLocation, isExpired, parseCredentialBlob, readCredentials, withUpdatedTokens } from '../core/credentials';
-import { encodeProjectDirName, keychainServiceName, normalizeDir, KEYCHAIN_BASE_SERVICE } from '../core/paths';
+import { encodeProjectDirName, isInsideProjectsDir, keychainServiceName, normalizeDir, KEYCHAIN_BASE_SERVICE } from '../core/paths';
 import { buildClaudeCommand, detectShellKind } from '../core/shell';
 import { effectiveWindow, headroomScore, mergeSnapshots, normalizeApiUsage, normalizeStatuslineUsage, parseTime } from '../core/usage';
 import { compactHistory, estimateEta, formatDuration, formatShortDuration, severity } from '../core/usageMath';
@@ -36,6 +36,20 @@ test('paths: keychain service name', () => {
   const dir = '/Users/me/.claude-work';
   const h = crypto.createHash('sha256').update(dir).digest('hex').slice(0, 8);
   assert.equal(keychainServiceName(dir), `Claude Code-credentials-${h}`);
+});
+
+test('paths: a projects/ conversation folder is never a config dir', () => {
+  const home = os.homedir();
+  assert.equal(isInsideProjectsDir(path.join(home, '.claude', 'projects')), true);
+  assert.equal(isInsideProjectsDir(path.join(home, '.claude', 'projects', 'C--Users-me-repo')), true);
+  assert.equal(isInsideProjectsDir(path.join(home, '.claude', 'projects', 'C--Users-me-repo', 'sub')), true);
+  assert.equal(isInsideProjectsDir(path.join(home, '.claude')), false);
+  assert.equal(isInsideProjectsDir(path.join(home, '.claude-profiles', 'projects')), false, 'an account named "projects" is fine');
+  const work = path.join(home, '.claude-work');
+  assert.equal(isInsideProjectsDir(path.join(work, 'projects', 'x')), false);
+  assert.equal(isInsideProjectsDir(path.join(work, 'projects', 'x'), [work]), true, 'projects/ of a known config dir');
+  assert.equal(isInsideProjectsDir(path.join(home, '.Claude', 'Projects', 'x'), [], 'win32'), true);
+  assert.equal(isInsideProjectsDir(path.join(home, '.Claude', 'Projects', 'x'), [], 'linux'), false, 'case-sensitive on Linux');
 });
 
 test('usage: normalizes the OAuth usage response', () => {
@@ -156,6 +170,16 @@ test('accountInfo: identity + plan labels + oauthAccount rewrite keeps other key
   assert.equal(j.numStartups, 7);
   assert.deepEqual(j.projects, { a: 1 });
   assert.equal((await readIdentity(dir))?.email, 'new@x');
+});
+
+test('accountInfo: same login = same account in the same organization', () => {
+  const pro = { accountUuid: 'u1', email: 'Me@x.com', organizationUuid: 'personal' };
+  assert.equal(sameLogin(pro, { accountUuid: 'u1', email: 'me@x.com', organizationUuid: 'personal' }), true);
+  assert.equal(sameLogin(pro, { accountUuid: 'u1', email: 'me@x.com', organizationUuid: 'team' }), false, 'same person in another org (Pro vs Team) has its own quota');
+  assert.equal(sameLogin(pro, { accountUuid: 'u1' }), true, 'organization unknown on one side');
+  assert.equal(sameLogin(pro, { accountUuid: 'u2', email: 'me@x.com' }), false);
+  assert.equal(sameLogin({ email: 'me@x.com' }, { email: 'ME@X.com' }), true, 'email when there is no uuid');
+  assert.equal(sameLogin(pro, undefined), false);
 });
 
 test('shell: env is set inline for each shell family', () => {

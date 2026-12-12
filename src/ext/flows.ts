@@ -3,10 +3,10 @@ import * as fsp from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { isOrgPlan, planLabel, readIdentity, readOAuthAccountRaw } from '../core/accountInfo';
+import { isOrgPlan, planLabel, readIdentity, readOAuthAccountRaw, sameLogin } from '../core/accountInfo';
 import { readCredentials } from '../core/credentials';
 import { exists, writeFileAtomic } from '../core/fsx';
-import { defaultConfigDir, homeDir, isDefaultConfigDir, normalizeDir, samePath, slugify } from '../core/paths';
+import { defaultConfigDir, homeDir, isDefaultConfigDir, isInsideProjectsDir, normalizeDir, samePath, slugify } from '../core/paths';
 import {
   buildHandoffBrief,
   executeSessionCopy,
@@ -30,7 +30,13 @@ import { Vault } from './vault';
 
 export type HandoffDest = 'panel' | 'terminal';
 
+/** Duplicate-login warnings the user chose not to see again (keys of profile-id groups). */
+const IGNORED_SAME_LOGIN = 'claudeAccounts.ignoredSameLogin';
+
 export class Flows {
+  /** Warnings already shown in this window (checkAccounts runs on every registry change). */
+  private readonly warned = new Set<string>();
+
   constructor(
     private readonly context: vscode.ExtensionContext,
     private readonly registry: ProfileRegistry,
@@ -100,6 +106,18 @@ export class Flows {
     return config.mode === 'swap' ? this.registry.active() : this.registry.byDir(s.configDir);
   }
 
+  /** An added account whose login never completed: nothing saved for it, no account ever identified. */
+  private async neverLoggedIn(p: Profile): Promise<boolean> {
+    if (p.vault || p.identity?.accountUuid || p.identity?.email || p.id === this.registry.defaultProfile().id) return false;
+    // Swap-mode entries share ~/.claude, whose credentials belong to whoever is logged in there.
+    return isDefaultConfigDir(p.configDir) || !(await readCredentials(p.configDir));
+  }
+
+  /** Inside some config dir's projects/ (Claude Code's conversation transcripts) — never a config dir. */
+  private inProjectsDir(dir: string): boolean {
+    return isInsideProjectsDir(dir, this.registry.list().map((p) => p.configDir));
+  }
+
   // ─── add / import / login ─────────────────────────────────────────────────
 
   async addAccount(): Promise<void> {
@@ -107,9 +125,24 @@ export class Flows {
       title: '新增 Claude 帳號',
       prompt: '帳號名稱（只是顯示用）',
       placeHolder: '例如：個人 Pro、公司 Team',
-      validateInput: (v) => (v.trim() ? (this.registry.list().some((p) => p.label === v.trim()) ? '已有同名帳號' : undefined) : '請輸入名稱'),
+      validateInput: async (v) => {
+        const name = v.trim();
+        if (!name) return '請輸入名稱';
+        const same = this.registry.list().find((p) => p.label === name);
+        if (!same) return undefined;
+        if (!(await this.neverLoggedIn(same))) return '已有同名帳號';
+        return { message: `「${name}」先前沒有完成登入，按 Enter 會取代它重新新增。`, severity: vscode.InputBoxValidationSeverity.Info };
+      },
     });
     if (!label?.trim()) return;
+    const same = this.registry.list().find((p) => p.label === label.trim());
+    if (same) {
+      if (!(await this.neverLoggedIn(same))) {
+        void vscode.window.showWarningMessage(`已有名為「${same.label}」的帳號。`);
+        return;
+      }
+      await this.registry.remove(same.id); // an earlier attempt whose login never completed: start over
+    }
     if (config.mode === 'swap') return this.addAccountSwap(label.trim());
 
     const root = normalizeDir(config.profilesRoot);
@@ -127,11 +160,25 @@ export class Flows {
     let dir = suggested;
     if (dirPick.action === 'default') dir = defaultConfigDir();
     if (dirPick.action === 'existing') {
-      const uris = await vscode.window.showOpenDialog({ canSelectFolders: true, canSelectFiles: false, defaultUri: vscode.Uri.file(homeDir()), openLabel: '使用此目錄' });
-      if (!uris?.[0]) return;
-      dir = uris[0].fsPath;
+      for (;;) {
+        const uris = await vscode.window.showOpenDialog({ canSelectFolders: true, canSelectFiles: false, defaultUri: vscode.Uri.file(homeDir()), openLabel: '使用此目錄' });
+        if (!uris?.[0]) return;
+        dir = uris[0].fsPath;
+        if (!this.inProjectsDir(dir)) break;
+        const again = await vscode.window.showWarningMessage(
+          projectsDirMessage(dir),
+          { modal: true, detail: '請選擇設定目錄本身（例如 ~/.claude-work，裡面會有 .claude.json、projects 等），或改用「建立新的設定目錄」。' },
+          '重新選擇',
+        );
+        if (!again) return;
+      }
     }
     dir = normalizeDir(dir);
+    if (this.inProjectsDir(dir)) {
+      // Only reachable through a profilesRoot setting that points into a projects folder.
+      void vscode.window.showErrorMessage(`${projectsDirMessage(dir)}請修改設定 claudeAccounts.profilesRoot。`);
+      return;
+    }
     if (this.registry.byDir(dir)) {
       void vscode.window.showWarningMessage(`此目錄已被「${this.registry.byDir(dir)!.label}」使用。`);
       return;
@@ -176,6 +223,11 @@ export class Flows {
       }
       return;
     }
+    await this.addAccountSwapLogin(label);
+  }
+
+  /** Swap mode: log another account into ~/.claude (keeping the outgoing login) and save it as `label`. */
+  private async addAccountSwapLogin(label: string): Promise<void> {
     const saved = await this.switcher.captureLive();
     if (saved.kind === 'unknown') {
       const keep = await vscode.window.showWarningMessage(
@@ -214,13 +266,40 @@ export class Flows {
       },
     );
     if (!ok) {
-      void vscode.window.showWarningMessage(`尚未偵測到「${profile.label}」的登入。完成登入後可按面板上的「重新整理」。`);
+      if (swapCapture) {
+        // A new swap-mode account only becomes usable once a login is saved into it; don't leave an
+        // entry behind that is hidden everywhere yet still holds the name.
+        await this.registry.remove(profile.id);
+        void vscode.window
+          .showWarningMessage(`沒有偵測到「${profile.label}」的登入，未新增此帳號。`, '重新登入')
+          .then((pick) => pick && this.addAccountSwapLogin(profile.label));
+        return;
+      }
+      const remove = `移除「${profile.label}」`;
+      const actions = (await this.neverLoggedIn(this.registry.get(profile.id) ?? profile)) ? ['重新登入', remove] : ['重新登入'];
+      void vscode.window.showWarningMessage(`尚未偵測到「${profile.label}」的登入。完成登入後可按面板上的「重新整理」。`, ...actions).then((pick) => {
+        if (pick === '重新登入') void vscode.commands.executeCommand('claudeAccounts.loginAccount', profile.id);
+        if (pick === remove) void vscode.commands.executeCommand('claudeAccounts.removeAccount', profile.id);
+      });
       return;
     }
     if (swapCapture || config.mode === 'swap') {
       const p = await this.switcher.saveLiveAs(profile.label, profile.id);
-      if (p && p.id !== profile.id && swapCapture) await this.registry.remove(profile.id); // identity matched an existing profile
+      // saveLiveAs fills the placeholder — unless this login belongs to an account that is already saved.
+      const already = swapCapture && p && p.id !== profile.id && this.registry.get(profile.id) ? p : undefined;
+      if (already) await this.registry.remove(profile.id);
       if (p) await this.registry.setActive(p.id);
+      if (already) {
+        await this.monitor.refresh(already.id);
+        void vscode.window
+          .showWarningMessage(
+            `這次登入的是已經存在的「${already.label}」${already.identity?.email ? `（${already.identity.email}）` : ''}，所以沒有新增「${profile.label}」。` +
+              '通常是瀏覽器還登入著原本的帳號；請先在瀏覽器登出 claude.ai（或切換帳號）再重新登入。',
+            '重新登入',
+          )
+          .then((pick) => pick && this.addAccountSwapLogin(profile.label));
+        return;
+      }
     } else {
       const identity = await readIdentity(dir);
       if (identity) await this.registry.update(profile.id, { identity });
@@ -246,7 +325,7 @@ export class Flows {
     const items: (vscode.QuickPickItem & { dir: string })[] = [];
     for (const c of candidates) {
       const st = await fsp.stat(c).catch(() => undefined);
-      if (!st?.isDirectory() || this.registry.byDir(c)) continue;
+      if (!st?.isDirectory() || this.registry.byDir(c) || this.inProjectsDir(c)) continue;
       const hasConfig = (await exists(path.join(c, '.claude.json'))) || (await exists(path.join(c, 'projects'))) || (await readCredentials(c));
       if (!hasConfig) continue;
       const id = await readIdentity(c);
@@ -288,6 +367,55 @@ export class Flows {
     await this.vault.delete(profile.id);
     await this.registry.remove(profile.id);
     if (wasActive && config.mode === 'isolated') await this.switcher.applyEnvironment();
+  }
+
+  /**
+   * Warn (once per window) about accounts that can't be what was meant: a config dir inside a
+   * projects/ conversation folder, or several accounts that are really the same login.
+   */
+  checkAccounts(): void {
+    const usable = this.registry.usable();
+    for (const p of usable) {
+      const key = `dir|${p.id}`;
+      if (this.warned.has(key) || !this.inProjectsDir(p.configDir)) continue;
+      this.warned.add(key);
+      const remove = `移除「${p.label}」`;
+      void vscode.window
+        .showWarningMessage(`「${p.label}」的設定目錄 ${tildify(p.configDir)} 位於 Claude Code 存放對話紀錄的 projects 資料夾內，不是有效的設定目錄。建議移除此帳號，再用「新增帳號」重新設定。`, remove)
+        .then((pick) => pick && vscode.commands.executeCommand('claudeAccounts.removeAccount', p.id));
+    }
+
+    const groups: Profile[][] = [];
+    for (const p of usable) {
+      const g = groups.find((x) => sameLogin(x[0].identity, p.identity));
+      if (g) g.push(p);
+      else groups.push([p]);
+    }
+    const ignored = this.context.globalState.get<string[]>(IGNORED_SAME_LOGIN, []);
+    for (const g of groups) {
+      if (g.length < 2) continue;
+      const key = g.map((p) => p.id).sort().join('|');
+      if (this.warned.has(key) || ignored.includes(key)) continue;
+      this.warned.add(key);
+      // Suggest acting on the newest non-default one: usually the login made while the browser was still signed in to the other account.
+      const extra = [...g].sort((a, b) => Number(isDefaultConfigDir(a.configDir)) - Number(isDefaultConfigDir(b.configDir)) || b.createdAt - a.createdAt)[0];
+      const email = g.find((p) => p.identity?.email)?.identity?.email;
+      const relogin = `重新登入「${extra.label}」`;
+      const remove = `移除「${extra.label}」`;
+      void vscode.window
+        .showWarningMessage(
+          `${g.map((p) => `「${p.label}」`).join('、')}其實是同一個 Claude 登入${email ? `（${email}）` : ''}，共用同一份用量額度，互相切換不會多出額度。` +
+            `這通常是新增帳號時瀏覽器還登入著原本的帳號；請先在瀏覽器登出 claude.ai（或切換帳號），再重新登入「${extra.label}」。`,
+          relogin,
+          remove,
+          '不再提醒',
+        )
+        .then(async (pick) => {
+          if (pick === relogin) void vscode.commands.executeCommand('claudeAccounts.loginAccount', extra.id);
+          if (pick === remove) void vscode.commands.executeCommand('claudeAccounts.removeAccount', extra.id);
+          if (pick === '不再提醒') await this.context.globalState.update(IGNORED_SAME_LOGIN, [...this.context.globalState.get<string[]>(IGNORED_SAME_LOGIN, []), key]);
+        });
+    }
   }
 
   async bindWorkspace(profile?: Profile): Promise<void> {
@@ -680,4 +808,8 @@ export class Flows {
 export function tildify(p: string): string {
   const home = os.homedir();
   return p.startsWith(home) ? '~' + p.slice(home.length) : p;
+}
+
+function projectsDirMessage(dir: string): string {
+  return `「${tildify(dir)}」位於 Claude Code 存放對話紀錄的 projects 資料夾內，不能當作帳號的設定目錄。`;
 }

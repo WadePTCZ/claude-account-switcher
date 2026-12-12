@@ -35,6 +35,12 @@ export interface WorkspaceBinding {
 const WS_ACTIVE = 'claudeAccounts.activeProfileId';
 const WS_BINDING = 'claudeAccounts.binding';
 
+/** Swap-mode entries (all on ~/.claude), other than the default one, that never had a login saved. */
+function abandonedSwapEntries(profiles: Profile[]): Profile[] {
+  const def = profiles.find((p) => isDefaultConfigDir(p.configDir));
+  return profiles.filter((p) => p !== def && isDefaultConfigDir(p.configDir) && !p.vault && !p.identity?.accountUuid && !p.identity?.email);
+}
+
 export class ProfileRegistry implements vscode.Disposable {
   private readonly store: JsonFileStore<ProfilesDoc>;
   private readonly emitter = new vscode.EventEmitter<void>();
@@ -60,6 +66,15 @@ export class ProfileRegistry implements vscode.Disposable {
         let ci = 0;
         while (used.has(ci)) ci++;
         d.profiles.unshift({ id: crypto.randomUUID(), label: '預設（~/.claude）', configDir: defaultConfigDir(), colorIndex: ci, createdAt: Date.now() });
+      });
+    }
+    // A swap-mode account is created right before its login. If that login never completed (1.1.0 kept
+    // it; or VS Code closed meanwhile) it stayed behind — hidden everywhere since nothing was saved,
+    // yet still holding its name.
+    if (abandonedSwapEntries(this.list()).length) {
+      await this.store.update((d) => {
+        const drop = new Set(abandonedSwapEntries(d.profiles));
+        d.profiles = d.profiles.filter((p) => !drop.has(p));
       });
     }
   }

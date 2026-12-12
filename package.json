@@ -2,7 +2,7 @@
   "name": "claude-account-switcher",
   "displayName": "Claude Account Switcher",
   "description": "管理多組 Claude Code 帳號（個人 Pro / 公司 Team），一鍵切換、監控 5 小時 / 7 天用量與重置時間，切換時接續同一段對話。",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "publisher": "gilbertli",
   "license": "MIT",
   "icon": "media/icon.png",

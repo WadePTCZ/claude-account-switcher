@@ -56,6 +56,20 @@ export function projectsDir(configDir: string): string {
   return path.join(configDir, 'projects');
 }
 
+/**
+ * True for the `projects` folder of a Claude config dir — where Claude Code keeps conversation
+ * transcripts, e.g. ~/.claude/projects/C--Users-me-repo — or anything inside it. Such a folder is
+ * never a valid config dir. Any `.claude/projects` counts, plus `projects` of the given `configDirs`.
+ */
+export function isInsideProjectsDir(dir: string, configDirs: string[] = [], platform: NodeJS.Platform = process.platform): boolean {
+  const named = (p: string, name: string) => (platform === 'win32' || platform === 'darwin' ? path.basename(p).toLowerCase() : path.basename(p)) === name;
+  for (let d = normalizeDir(dir); path.dirname(d) !== d; d = path.dirname(d)) {
+    const parent = path.dirname(d);
+    if (named(d, 'projects') && (named(parent, '.claude') || configDirs.some((c) => samePath(parent, c, platform)))) return true;
+  }
+  return false;
+}
+
 /** Encodes a cwd the way Claude Code names folders under projects/. */
 export function encodeProjectDirName(cwd: string): string {
   return cwd.replace(/[^a-zA-Z0-9]/g, '-');

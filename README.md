@@ -39,10 +39,10 @@
 
 ## 安裝
 
-到 [GitHub Releases](https://github.com/WadePTCZ/claude-account-switcher/releases) 下載 `claude-account-switcher-1.1.0.vsix`，再用下列任一方式安裝：
+到 [GitHub Releases](https://github.com/WadePTCZ/claude-account-switcher/releases) 下載 `claude-account-switcher-1.2.0.vsix`，再用下列任一方式安裝：
 
 ```bash
-code --install-extension claude-account-switcher-1.0.0.vsix
+code --install-extension claude-account-switcher-1.2.0.vsix
 ```
 
 或在 VS Code 擴充功能面板右上角「⋯ → 從 VSIX 安裝」。
@@ -54,7 +54,9 @@ code --install-extension claude-account-switcher-1.0.0.vsix
 1. 點活動列的「Claude 帳號」圖示。目前的 `~/.claude` 會自動成為第一個帳號「預設」，可重新命名為「個人 Pro」。
 2. 按 **＋（新增帳號）** → 輸入名稱（例如「公司 Team」）→ 選「建立新的設定目錄」（`~/.claude-profiles/<名稱>`）→ 選擇是否共用 `~/.claude` 的個人設定。
 3. 擴充套件會開一個終端機執行 `claude auth login`，在瀏覽器完成登入後會自動偵測並開始顯示用量。公司 SSO 帳號可把 `claudeAccounts.loginArgs` 改成 `auth login --sso`。
-4. 已經用 `CLAUDE_CONFIG_DIR=~/.claude-work` 之類方式建立過帳號？用 **匯入既有的 Claude 設定目錄**。
+   - 瀏覽器若還登入著原本的帳號，授權會直接沿用它，結果兩個帳號其實是同一個登入；擴充套件偵測到時會警告。請先在瀏覽器登出 claude.ai（或切換帳號）再重新登入。
+   - 登入沒有完成時，通知上可以「重新登入」或「移除」；用同一個名稱重新新增也會取代那筆未完成的帳號。
+4. 已經用 `CLAUDE_CONFIG_DIR=~/.claude-work` 之類方式建立過帳號？用 **匯入既有的 Claude 設定目錄**。設定目錄要選目錄本身（例如 `~/.claude-work`），不能選 `.claude/projects/` 底下的對話紀錄資料夾，擴充套件會擋下這種選法。
 5. 用狀態列或面板切換帳號；之後在此視窗開的終端機、以及「以目前帳號開啟 Claude 終端機」都會使用該帳號。
 
 ## 快速開始（切換模式）
@@ -63,7 +65,7 @@ code --install-extension claude-account-switcher-1.0.0.vsix
 
 1. 設定 `claudeAccounts.switchMode` 為 `swap`（偵測到官方 Claude Code 擴充套件時會提示你一次），依提示重新載入視窗。
 2. 先把目前 `~/.claude` 登入的帳號存起來：按 **＋（新增帳號）** → 輸入名稱 → 選「儲存目前在 ~/.claude 登入的帳號」（或執行指令「儲存目前登入的帳號（切換模式）」）。
-3. 新增另一個帳號：**＋（新增帳號）** → 輸入名稱 → 選「登入另一個帳號」。原本的登入會先存起來，終端機執行 `claude auth login`，完成登入後自動存成新帳號。
+3. 新增另一個帳號：**＋（新增帳號）** → 輸入名稱 → 選「登入另一個帳號」。原本的登入會先存起來，終端機執行 `claude auth login`，完成登入後自動存成新帳號。登入沒完成時不會留下帳號，通知上可直接「重新登入」；若登入到已經儲存的帳號，會說明沒有新增的原因。
 4. 之後用狀態列或面板切換：擴充套件會把目標帳號的登入憑證換進 `~/.claude`；非使用中帳號的憑證存在 VS Code SecretStorage。
 
 ## 切換帳號並接續對話
@@ -207,7 +209,8 @@ code --install-extension claude-account-switcher-1.0.0.vsix
 
 - **終端機顯示「'claude' 不是內部或外部命令」**：Claude Code CLI 不在 PATH 上（例如原生安裝的 `%USERPROFILE%\.local\bin` 沒有加進 PATH）。把設定 `claudeAccounts.claudeCommand` 改成 claude 執行檔的完整路徑，例如 `C:\Users\<使用者>\.local\bin\claude.exe`（此版本的路徑不能含空白）。
 - **登入時瀏覽器沒有自動開啟**：切到終端機分頁「Claude 登入 · <帳號名稱>」，Claude Code 會在那裡顯示登入網址；按住 Ctrl 點網址（或複製到瀏覽器）完成登入。頁面若顯示一段代碼，貼回終端機。
-- **新增的帳號其實是同一個登入**：執行 `claude auth login` 時瀏覽器若還登入著原本的 claude.ai 帳號，授權會直接沿用它。先在瀏覽器登出 claude.ai（或用無痕視窗開登入網址）再重新登入。
+- **新增的帳號其實是同一個登入**：執行 `claude auth login` 時瀏覽器若還登入著原本的 claude.ai 帳號，授權會直接沿用它。先在瀏覽器登出 claude.ai（或用無痕視窗開登入網址）再重新登入。擴充套件偵測到兩個帳號是同一個登入時會跳出警告。
+- **選設定目錄時被擋下**：`.claude/projects/` 底下是 Claude Code 存放對話紀錄的資料夾，不能當作帳號的設定目錄；請選目錄本身（例如 `~/.claude-work`）。
 - **想看詳細紀錄**：執行指令「顯示紀錄」，或開啟輸出面板的「Claude Accounts」。
 
 ## 已知限制

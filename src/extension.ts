@@ -71,6 +71,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Claude
     vscode.window.registerWebviewViewProvider(DashboardController.viewId, dashboard, { webviewOptions: { retainContextWhenHidden: false } }),
     monitor.onSuggestSwitch((s) => void flows.onSuggestion(s.from, s.to, s.reason)),
     registry.onDidChange(() => void switcher.applyEnvironment()),
+    registry.onDidChange(() => flows.checkAccounts()),
     onConfigChange(async (e) => {
       if (e.affectsConfiguration('claudeAccounts.switchMode')) {
         await switcher.applyEnvironment();
@@ -248,6 +249,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Claude
         if (pick === '開啟面板') dashboard.openPanel();
       });
   }
+  flows.checkAccounts();
   log.info(`已啟動（${config.mode}），帳號數：${registry.list().length}，目前：${registry.active().label}`);
   return { registry, monitor, switcher, flows };
 }

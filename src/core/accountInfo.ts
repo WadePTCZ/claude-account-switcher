@@ -112,6 +112,17 @@ export function isOrgPlan(sub: string | undefined): boolean {
   return sub === 'team' || sub === 'enterprise';
 }
 
+/**
+ * Same login = the same Anthropic account (uuid, else email) in the same organization. One person's
+ * Pro and Team memberships are different organizations — separate logins with separate quotas.
+ * An organization unknown on either side counts as the same (as in ProfileRegistry.byIdentity).
+ */
+export function sameLogin(a: AccountIdentity | undefined, b: AccountIdentity | undefined): boolean {
+  if (!a || !b) return false;
+  const account = a.accountUuid && b.accountUuid ? a.accountUuid === b.accountUuid : !!a.email && !!b.email && a.email.toLowerCase() === b.email.toLowerCase();
+  return account && (!a.organizationUuid || !b.organizationUuid || a.organizationUuid === b.organizationUuid);
+}
+
 export function mergeIdentity(...parts: (AccountIdentity | undefined)[]): AccountIdentity | undefined {
   const out: AccountIdentity = {};
   let any = false;
