@@ -8,7 +8,7 @@
 |---|---|
 | 多帳號管理 | 新增、匯入既有設定目錄、登入、重新命名、移除；自動辨識 Email、組織、方案（Pro / Max / Team / Enterprise） |
 | 一鍵切換 | 狀態列點一下、`Ctrl+Alt+Shift+A`（mac：`Cmd+Alt+Shift+A`）或面板按鈕 |
-| 切換並接續對話 | `Ctrl+Alt+Shift+C`：把目前帳號在這個專案的對話帶到另一個帳號繼續（完整接續或精簡交接） |
+| 切換並接續對話 | `Ctrl+Alt+Shift+C`：把目前帳號在這個專案的對話帶到另一個帳號繼續（完整接續或精簡交接），可直接在**官方 Claude Code 面板**重新開啟同一段對話 |
 | 用量面板 | 每個帳號的 5 小時、7 天、模型別 7 天（Opus / Sonnet）用量條、重置倒數與時間、近 24 小時走勢、額外用量 |
 | 預估用完時間 | 依近 45 分鐘的用量斜率估算「約幾分鐘後用完 5 小時額度」，或「重置前不會用完」 |
 | 通知 | 用量達 80% / 95%（可自訂）通知；額度重置時通知（可切回原帳號） |
@@ -33,11 +33,13 @@
 | 官方 Claude Code 擴充套件面板 | 透過 `claudeCode.environmentVariables` 同步，但官方擴充套件支援不完整 | ✅ 完全相容（切換後重新載入視窗） |
 | 憑證存放 | 由 Claude Code 自己管理 | 非使用中的帳號憑證存在 VS Code SecretStorage（作業系統金鑰圈加密） |
 
-> 主要在終端機使用 `claude` → 隔離模式。主要使用官方 Claude Code 擴充套件的圖形面板 → 切換模式。
+> 主要在終端機使用 `claude` → 隔離模式。主要使用官方 Claude Code 擴充套件的圖形面板 → **切換模式**（偵測到官方擴充套件時，會提示你一次）。
+>
+> 從隔離模式改成切換模式時，擴充套件會詢問是否把各帳號目錄中的登入狀態匯入，不必重新登入。各帳號目錄裡的舊對話不會搬進 `~/.claude`。
 
 ## 安裝
 
-到 [GitHub Releases](https://github.com/WadePTCZ/claude-account-switcher/releases) 下載 `claude-account-switcher-1.0.0.vsix`，再用下列任一方式安裝：
+到 [GitHub Releases](https://github.com/WadePTCZ/claude-account-switcher/releases) 下載 `claude-account-switcher-1.1.0.vsix`，再用下列任一方式安裝：
 
 ```bash
 code --install-extension claude-account-switcher-1.0.0.vsix
@@ -59,7 +61,7 @@ code --install-extension claude-account-switcher-1.0.0.vsix
 
 主要在官方 Claude Code 擴充套件的面板裡對話時，使用這個模式。
 
-1. 設定 `claudeAccounts.switchMode` 為 `swap`，依提示重新載入視窗。
+1. 設定 `claudeAccounts.switchMode` 為 `swap`（偵測到官方 Claude Code 擴充套件時會提示你一次），依提示重新載入視窗。
 2. 先把目前 `~/.claude` 登入的帳號存起來：按 **＋（新增帳號）** → 輸入名稱 → 選「儲存目前在 ~/.claude 登入的帳號」（或執行指令「儲存目前登入的帳號（切換模式）」）。
 3. 新增另一個帳號：**＋（新增帳號）** → 輸入名稱 → 選「登入另一個帳號」。原本的登入會先存起來，終端機執行 `claude auth login`，完成登入後自動存成新帳號。
 4. 之後用狀態列或面板切換：擴充套件會把目標帳號的登入憑證換進 `~/.claude`；非使用中帳號的憑證存在 VS Code SecretStorage。
@@ -81,6 +83,33 @@ code --install-extension claude-account-switcher-1.0.0.vsix
 - 若該對話仍在原帳號的 Claude Code 中執行，會先提醒你 `/exit`（或替你關閉由本擴充套件開啟的終端機），避免兩邊同時寫入。
 - 來回接續時會比對紀錄：目標較新就直接接續；兩邊各自繼續過（分岔）則詢問是否覆蓋，並先備份成 `.bak`。
 - 本機 token 統計會依交接時間點，把複製過去的歷史記在實際產生它的帳號上。
+
+## 在官方 Claude Code 面板接續（切換模式）
+
+情境：在官方面板用公司帳號做到一半，額度到 99%，想改用個人 Pro 繼續同一段對話。
+
+**作法 A：切換並接續（建議）**
+
+1. 在面板分頁停留在那段對話，按 `Ctrl+Alt+Shift+C`（或狀態列 / 面板上的「切換並接續對話」），選個人 Pro。
+2. 目前分頁的對話會排在第一個（標示「目前分頁」），選它。
+3. 選「在官方 Claude Code 面板接續」。
+4. 擴充套件會先關閉原本的公司帳號分頁（它的 Claude Code 程序跟著結束，避免兩邊同時寫入同一段紀錄），把登入換成個人 Pro，再在**同一個編輯器欄位**重新開啟同一段對話。
+5. 直接在面板輸入「繼續」。
+
+**作法 B：只切換帳號**
+
+從狀態列切換時，如果面板有開著的對話分頁，會出現兩個選項：
+
+- **切換並重開分頁**：關閉能辨識出對話的分頁，切換後以新帳號重新開啟同一段對話。
+- **只切換**：分頁不動，你可以直接在原分頁輸入。執行中的 Claude Code 可能在下一次請求時就改用新帳號（Windows / Linux 會重新讀取憑證）；若仍顯示額度已用完，按通知上的「重開目前對話」（或指令「在目前帳號重新開啟面板中的對話」）。
+
+補充：
+
+- 分頁是用標題（Claude Code 的 AI 標題 / 你取的名稱）對應到對話，認不出來的分頁不會被關閉。
+- 官方面板只能開啟屬於**第一個工作區資料夾**的對話；其他資料夾的對話會改在終端機接續。
+- 想讓面板重開時自動帶入第一句話（例如「繼續」），設定 `claudeAccounts.handoff.panelPrompt`。依官方擴充套件版本，可能只填入輸入框，也可能直接送出。
+- 對話很長時（上下文 6 萬 tokens 以上）選單會提醒：換帳號後第一則訊息會重送整段上下文，會一次用掉新帳號不少額度。可以先在原分頁 `/compact`，或改用「精簡交接」。
+- 隔離模式下，面板只在目標帳號是預設 `~/.claude` 時使用；其他帳號仍在終端機接續。
 
 ## 用量資料從哪來
 
@@ -108,6 +137,7 @@ code --install-extension claude-account-switcher-1.0.0.vsix
 | 開啟用量面板 | 在編輯器開啟所有帳號的用量面板 |
 | 切換帳號 | `Ctrl+Alt+Shift+A`（mac：`Cmd+Alt+Shift+A`），也可點狀態列 |
 | 切換帳號並接續對話 | `Ctrl+Alt+Shift+C`（mac：`Cmd+Alt+Shift+C`）：把目前帳號的對話帶到另一個帳號繼續 |
+| 在目前帳號重新開啟面板中的對話 | 切換模式：只切換帳號後原分頁仍顯示額度用完時，用目前帳號重開同一段對話 |
 | 新增帳號 | 新增帳號並登入（或儲存目前的登入） |
 | 匯入既有的 Claude 設定目錄 | 隔離模式：匯入 `~/.claude-*` 或 `profilesRoot` 底下已存在的設定目錄 |
 | 儲存目前登入的帳號（切換模式） | 把 `~/.claude` 目前登入的帳號存成一個帳號（只在切換模式出現） |
@@ -137,6 +167,7 @@ code --install-extension claude-account-switcher-1.0.0.vsix
 | 檢視交接摘要 | 預覽精簡交接會產生的摘要 |
 | 開啟對話紀錄（JSONL） | 開啟這段對話的 JSONL 紀錄檔 |
 | 複製 Session ID | 複製這段對話的 Session ID |
+| 在官方 Claude Code 面板開啟 | 在官方 Claude Code 面板開啟這段對話 |
 
 ## 設定
 
@@ -156,6 +187,8 @@ code --install-extension claude-account-switcher-1.0.0.vsix
 | `claudeAccounts.autoSwitch.mode` | `suggest` | `off` / `suggest` / `auto` |
 | `claudeAccounts.autoSwitch.threshold` | `95` | 觸發建議 / 自動切換的用量 |
 | `claudeAccounts.handoff.defaultMode` | `ask` | 接續方式：`ask` / `resume` / `brief` |
+| `claudeAccounts.handoff.openIn` | `auto` | 接續時開在哪裡：`auto`（可行時用官方面板）/ `panel` / `terminal` |
+| `claudeAccounts.handoff.panelPrompt` | （空） | 在面板重開對話時預先帶入輸入框的文字，例如 `繼續` |
 | `claudeAccounts.handoff.briefPrompt` | （中文預設） | 精簡交接的第一句話，`{file}` 代入交接文件路徑 |
 | `claudeAccounts.officialExtension.syncEnvironment` | `true` | 隔離模式同步官方擴充套件的 `CLAUDE_CONFIG_DIR` |
 | `claudeAccounts.officialExtension.settingsTarget` | `user` | 同步寫入使用者或工作區設定 |
@@ -181,7 +214,8 @@ code --install-extension claude-account-switcher-1.0.0.vsix
 
 - 用量 API 與 statusLine 的 `rate_limits` 都不是 Anthropic 正式文件化的介面，未來可能改變；擴充套件遇到格式改變時會盡量容錯並顯示「無資料」。
 - 官方 Claude Code 擴充套件對 `CLAUDE_CONFIG_DIR` 的支援不完整（登入提示、對話清單仍可能讀 `~/.claude`）。若主要用官方面板，請改用切換模式。
-- 切換模式下，執行中的 Claude Code 會繼續使用舊帳號，並可能在更新 token 時寫回舊帳號；切換前請先結束它們（擴充套件會提醒）。
+- 在官方面板開啟指定對話用的是官方擴充套件的 `claude-vscode.editor.open` 指令（沒有時改用官方文件中的 `vscode://anthropic.claude-code/open?session=` 連結）。這不是正式公開的 API，官方改版後可能失效；失效時會改在終端機接續。
+- 切換模式下，執行中的 Claude Code 何時改用新帳號取決於 Claude Code 本身（可能立即、也可能要重開分頁），擴充套件會提供「重開分頁」作為保證生效的方式。
 - 若你在 shell 設定檔裡全域 `export CLAUDE_CONFIG_DIR`，「預設」帳號會被它覆蓋。
 - 請遵守各帳號所屬方案與組織的使用規範（例如公司帳號只用於公司工作）。
 

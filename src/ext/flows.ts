@@ -3,7 +3,7 @@ import * as fsp from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { isOrgPlan, planLabel, readIdentity } from '../core/accountInfo';
+import { isOrgPlan, planLabel, readIdentity, readOAuthAccountRaw } from '../core/accountInfo';
 import { readCredentials } from '../core/credentials';
 import { exists, writeFileAtomic } from '../core/fsx';
 import { defaultConfigDir, homeDir, isDefaultConfigDir, normalizeDir, samePath, slugify } from '../core/paths';
@@ -18,14 +18,17 @@ import {
 import { linkSharedItems } from '../core/sharedConfig';
 import { installBridge, uninstallBridge, writeBridgeScript } from '../core/statuslineBridge';
 import { formatAgo, formatDuration, formatTokens } from '../core/usageMath';
-import { config, HandoffMode } from './config';
+import { config } from './config';
 import { errMsg, log } from './log';
 import { ProfileView, UsageMonitor } from './monitor';
 import { Profile, ProfileRegistry } from './profiles';
+import { OfficialPanel } from './officialPanel';
 import { AccountSwitcher } from './switcher';
 import { ClaudeTerminals } from './terminals';
 import { TokenProvider } from './tokens';
 import { Vault } from './vault';
+
+export type HandoffDest = 'panel' | 'terminal';
 
 export class Flows {
   constructor(
@@ -36,6 +39,7 @@ export class Flows {
     private readonly monitor: UsageMonitor,
     private readonly switcher: AccountSwitcher,
     private readonly terminals: ClaudeTerminals,
+    private readonly panel: OfficialPanel,
   ) {}
 
   private get storageDir(): string {
@@ -404,16 +408,21 @@ export class Flows {
       await this.switcher.switchTo(target.id);
       return;
     }
-    const session = await this.pickSession(sessions, sourceDir, `要在「${target.label}」接續哪段對話？`);
+    // The conversation in the focused official-panel tab is the most likely one to continue.
+    const focused = this.panel.activeSession(sessions);
+    const session = await this.pickSession(sessions, sourceDir, `要在「${target.label}」接續哪段對話？`, focused?.id);
     if (!session) return;
     await this.continueSession(session, target, { switchActive: true, source });
   }
 
-  async pickSession(sessions: SessionInfo[], configDir: string, placeHolder: string): Promise<SessionInfo | undefined> {
+  async pickSession(sessions: SessionInfo[], configDir: string, placeHolder: string, focusedId?: string): Promise<SessionInfo | undefined> {
     const live = new Set((await liveSessions(configDir)).map((l) => l.sessionId).filter(Boolean));
-    const items = sessions.map((s) => ({
-      label: `${live.has(s.id) ? '$(pulse) ' : ''}${s.title ?? s.id}`,
-      description: [formatAgo(s.mtime), s.gitBranch ? `$(git-branch) ${s.gitBranch}` : '', s.contextTokens ? `上下文 ~${formatTokens(s.contextTokens)}` : ''].filter(Boolean).join(' · '),
+    const ordered = focusedId ? [...sessions.filter((s) => s.id === focusedId), ...sessions.filter((s) => s.id !== focusedId)] : sessions;
+    const items = ordered.map((s) => ({
+      label: `${s.id === focusedId ? '$(window) ' : live.has(s.id) ? '$(pulse) ' : ''}${s.title ?? s.id}`,
+      description: [s.id === focusedId ? '目前分頁' : '', formatAgo(s.mtime), s.gitBranch ? `$(git-branch) ${s.gitBranch}` : '', s.contextTokens ? `上下文 ~${formatTokens(s.contextTokens)}` : '']
+        .filter(Boolean)
+        .join(' · '),
       detail: s.lastPrompt && s.lastPrompt !== s.title ? `最後：${s.lastPrompt}` : undefined,
       session: s,
     }));
@@ -421,52 +430,88 @@ export class Flows {
     return pick?.session;
   }
 
-  private async askMode(session: SessionInfo, target: Profile): Promise<HandoffMode | undefined> {
-    const ctx = session.contextTokens ? `約 ${formatTokens(session.contextTokens)} tokens` : '完整';
-    const pick = await vscode.window.showQuickPick(
-      [
-        {
-          label: '$(debug-continue) 完整接續（claude --resume）',
-          detail: `保留所有上下文與工具紀錄。新帳號沒有提示快取，第一則訊息會重送${ctx}的上下文，較耗「${target.label}」的用量。`,
-          mode: 'resume' as HandoffMode,
-        },
-        {
-          label: '$(note) 精簡交接（新對話＋交接文件）',
-          detail: '從紀錄整理出任務、待辦、修改過的檔案與最近對話，在新帳號開新對話接手；最省用量，但會失去部分細節。',
-          mode: 'brief' as HandoffMode,
-        },
-      ],
-      { placeHolder: `如何在「${target.label}」接續「${session.title ?? session.id}」？` },
-    );
-    return pick?.mode;
+  /** The official panel runs with whatever account ~/.claude (or claudeCode.environmentVariables) points at. */
+  panelServes(target: Profile): boolean {
+    return this.panel.installed() && (config.mode === 'swap' || isDefaultConfigDir(target.configDir));
   }
 
-  async continueSession(session: SessionInfo, target: Profile, opts: { switchActive: boolean; source?: Profile; mode?: HandoffMode }): Promise<void> {
-    const source = opts.source ?? this.profileOfSession(session) ?? this.registry.active();
-    const mode = opts.mode ?? (config.handoffMode === 'ask' ? await this.askMode(session, target) : config.handoffMode);
-    if (!mode) return;
-    const cwd = session.cwd ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  private defaultDest(session: SessionInfo, target: Profile, mode: 'resume' | 'brief'): HandoffDest {
+    if (config.handoffOpenIn === 'terminal' || !this.panelServes(target)) return 'terminal';
+    if (mode === 'resume' && !this.panel.canReopen(session)) return 'terminal';
+    return 'panel';
+  }
 
-    // A session still open in the old account would keep appending → the two copies would diverge.
-    const running = (await liveSessions(session.configDir)).find((l) => l.sessionId === session.id);
-    const tracked = this.terminals.forSession(session.id).concat(config.mode === 'swap' ? [] : this.terminals.forProfile(source.id));
-    if (running || (config.mode === 'swap' && opts.switchActive && (await liveSessions(defaultConfigDir())).length)) {
-      const buttons = tracked.length ? ['關閉原終端機並繼續', '仍要繼續'] : ['仍要繼續'];
-      const pick = await vscode.window.showWarningMessage(
-        running
-          ? `這段對話仍在「${source.label}」的 Claude Code 中執行（PID ${running.pid}）。建議先在該終端機輸入 /exit，否則兩邊都寫入會讓紀錄分岔。`
-          : '有 Claude Code 程序正在使用目前的登入狀態，切換後它們仍會用舊帳號，並可能覆寫切換結果。建議先結束它們（/exit）。',
-        { modal: true },
-        ...buttons,
-      );
-      if (!pick) return;
-      if (pick === '關閉原終端機並繼續') {
-        tracked.forEach((t) => t.dispose());
-        await new Promise((r) => setTimeout(r, 800));
-      }
+  private async chooseHandoff(session: SessionInfo, target: Profile): Promise<{ mode: 'resume' | 'brief'; dest: HandoffDest } | undefined> {
+    if (config.handoffMode !== 'ask') return { mode: config.handoffMode, dest: this.defaultDest(session, target, config.handoffMode) };
+    const panelResume = this.defaultDest(session, target, 'resume') === 'panel';
+    const briefDest = this.defaultDest(session, target, 'brief');
+    const big = (session.contextTokens ?? 0) >= 60_000;
+    const ctx = session.contextTokens ? `約 ${formatTokens(session.contextTokens)} tokens ` : '整段';
+    const cost =
+      `新帳號沒有提示快取，第一則訊息會重送${ctx}的上下文` +
+      (big ? `，會一次用掉「${target.label}」不少額度；可考慮先在原分頁執行 /compact，或改用精簡交接。` : '。');
+    type Item = vscode.QuickPickItem & { mode: 'resume' | 'brief'; dest: HandoffDest };
+    const items: Item[] = [];
+    if (panelResume) {
+      items.push({
+        label: '$(window) 在官方 Claude Code 面板接續',
+        description: '完整上下文 · 建議',
+        detail: `關閉原本的面板分頁，以「${target.label}」重新開啟同一段對話，之後在面板直接輸入即可。${cost}`,
+        mode: 'resume',
+        dest: 'panel',
+      });
     }
+    items.push({
+      label: '$(terminal) 在終端機接續（claude --resume）',
+      description: '完整上下文',
+      detail: panelResume ? '在整合式終端機開啟同一段對話。' : `保留所有上下文與工具紀錄。${cost}`,
+      mode: 'resume',
+      dest: 'terminal',
+    });
+    items.push({
+      label: '$(note) 精簡交接（新對話＋交接文件）',
+      description: '最省用量',
+      detail: `從紀錄整理出任務、待辦、修改過的檔案與最近對話，在${briefDest === 'panel' ? '官方面板' : '終端機'}開新對話接手；會失去部分細節。`,
+      mode: 'brief',
+      dest: briefDest,
+    });
+    const pick = await vscode.window.showQuickPick(items, { placeHolder: `如何在「${target.label}」接續「${session.title ?? session.id}」？` });
+    return pick ? { mode: pick.mode, dest: pick.dest } : undefined;
+  }
 
-    if (mode === 'resume') {
+  async continueSession(
+    session: SessionInfo,
+    target: Profile,
+    opts: { switchActive: boolean; source?: Profile; mode?: 'resume' | 'brief'; dest?: HandoffDest },
+  ): Promise<void> {
+    const source = opts.source ?? this.profileOfSession(session) ?? this.registry.active();
+    const choice = opts.mode ? { mode: opts.mode, dest: opts.dest ?? this.defaultDest(session, target, opts.mode) } : await this.chooseHandoff(session, target);
+    if (!choice) return;
+    const cwd = session.cwd ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    let reopenColumn: vscode.ViewColumn | undefined;
+
+    if (choice.mode === 'resume') {
+      // The same conversation open in two places (old account + new) would get two writers → diverged history.
+      const running = (await liveSessions(session.configDir)).find((l) => l.sessionId === session.id);
+      const tabs = this.panel.tabsForSession(session);
+      const terms = this.terminals.forSession(session.id);
+      if (tabs.length || terms.length || running) {
+        const canClose = tabs.length + terms.length > 0;
+        const where = [tabs.length ? `官方面板分頁「${tabs[0].label}」` : '', terms.length ? '本擴充套件開啟的終端機' : ''].filter(Boolean).join('、');
+        const msg = canClose ? `這段對話目前開在${where}（${source.label}）。` : `這段對話仍在「${source.label}」的 Claude Code 中執行（PID ${running!.pid}）。`;
+        const detail = canClose
+          ? '要先關閉它，再用新帳號重新開啟嗎？對話內容都存在本機，不會遺失；若有回合正在執行，建議等它完成。'
+          : '如果它開在某個官方面板分頁或終端機，請先關閉該分頁或輸入 /exit，否則兩邊同時寫入會讓紀錄分岔。';
+        const buttons = canClose ? ['關閉並接續', '不關閉，直接接續'] : ['已關閉 / 仍要接續'];
+        const pick = await vscode.window.showWarningMessage(msg, { modal: true, detail }, ...buttons);
+        if (!pick) return;
+        if (pick === '關閉並接續') {
+          terms.forEach((t) => t.dispose());
+          reopenColumn = await this.panel.closeTabs(tabs);
+          if (!tabs.length) await new Promise((r) => setTimeout(r, 800));
+        }
+      }
+
       if (config.mode === 'isolated' && !samePath(session.configDir, target.configDir)) {
         const plan = await planSessionCopy(session, target.configDir);
         if (plan.relation === 'diverged') {
@@ -490,8 +535,17 @@ export class Flows {
         }
       }
       if (opts.switchActive && !(await this.switcher.switchTo(target.id, { quiet: true, skipRunningCheck: true }))) return;
+      const title = session.title ?? session.id;
+      if (choice.dest === 'panel') {
+        if (await this.panel.openSession(session.id, { prompt: config.panelPrompt, viewColumn: reopenColumn })) {
+          const hint = config.panelPrompt ? `並帶入「${config.panelPrompt}」` : '，直接輸入（例如「繼續」）即可';
+          void vscode.window.showInformationMessage(`已用「${target.label}」在 Claude Code 面板重新開啟「${title}」${hint}。`);
+          return;
+        }
+        log.warn('無法在官方面板開啟對話，改用終端機');
+      }
       this.terminals.open(target, { cwd, args: ['--resume', session.id], sessionId: session.id, title: `Claude · ${target.label}` });
-      void vscode.window.showInformationMessage(`已在「${target.label}」接續「${session.title ?? session.id}」。`);
+      void vscode.window.showInformationMessage(`已在「${target.label}」接續「${title}」。`);
       return;
     }
 
@@ -509,8 +563,77 @@ export class Flows {
     if (opts.switchActive && !(await this.switcher.switchTo(target.id, { quiet: true, skipRunningCheck: true }))) return;
     const doc = await vscode.workspace.openTextDocument(file);
     await vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.Beside, preview: true, preserveFocus: true });
-    this.terminals.open(target, { cwd, args: [config.briefPrompt.replace('{file}', file)], title: `Claude · ${target.label}（交接）` });
+    const prompt = config.briefPrompt.replace('{file}', file);
+    if (choice.dest === 'panel' && (await this.panel.openSession(undefined, { prompt }))) {
+      void vscode.window.showInformationMessage(`已用「${target.label}」在 Claude Code 面板開新對話並帶入交接提示（交接文件已在旁邊開啟）。`);
+      return;
+    }
+    this.terminals.open(target, { cwd, args: [prompt], title: `Claude · ${target.label}（交接）` });
     void vscode.window.showInformationMessage(`已在「${target.label}」以交接文件開新對話。可先檢查/編輯交接文件內容。`);
+  }
+
+  /**
+   * After a switch: close the focused (or chosen) conversation's panel tab and reopen it so its new
+   * Claude Code process starts with the now-active account. For when typing in the old tab still
+   * reports the old account's limit.
+   */
+  async reopenInPanel(session?: SessionInfo): Promise<void> {
+    const active = this.registry.active();
+    if (!this.panel.installed()) {
+      void vscode.window.showWarningMessage('沒有安裝官方 Claude Code 擴充套件。');
+      return;
+    }
+    if (!this.panelServes(active)) {
+      void vscode.window.showWarningMessage(
+        `隔離模式下，官方面板只能可靠地使用預設 ~/.claude 的帳號，「${active.label}」請改用「切換帳號並接續對話」在終端機接續，或把 claudeAccounts.switchMode 改為 swap。`,
+      );
+      return;
+    }
+    const dir = config.mode === 'swap' ? defaultConfigDir() : active.configDir;
+    if (!session) {
+      const first = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+      const sessions = first ? await listSessionsForCwd(dir, first) : [];
+      if (!sessions.length) {
+        void vscode.window.showInformationMessage('此工作區沒有可重新開啟的對話。');
+        return;
+      }
+      session = this.panel.activeSession(sessions) ?? (await this.pickSession(sessions, dir, `要用「${active.label}」重新開啟哪段對話？`));
+    }
+    if (!session) return;
+    if (!this.panel.canReopen(session)) {
+      const pick = await vscode.window.showWarningMessage('官方面板只能開啟屬於第一個工作區資料夾的對話。要改在終端機接續嗎？', '在終端機接續');
+      if (pick) this.terminals.open(active, { cwd: session.cwd, args: ['--resume', session.id], sessionId: session.id });
+      return;
+    }
+    const column = await this.panel.closeTabs(this.panel.tabsForSession(session));
+    await this.panel.openSession(session.id, { prompt: config.panelPrompt, viewColumn: column });
+  }
+
+  /**
+   * Moving from isolated to swap mode: copy each account's login from its own config dir into the vault,
+   * so it can be swapped into ~/.claude without logging in again.
+   */
+  async importIsolatedIntoVault(): Promise<number> {
+    let n = 0;
+    for (const p of this.registry.list()) {
+      if (isDefaultConfigDir(p.configDir) || p.vault) continue;
+      const creds = await readCredentials(p.configDir);
+      if (!creds?.blob.oauth) continue;
+      await this.vault.set(p.id, { credentials: creds.blob.raw, oauthAccount: await readOAuthAccountRaw(p.configDir), capturedAt: Date.now() });
+      await this.registry.update(p.id, { vault: true });
+      n++;
+    }
+    return n;
+  }
+
+  /** Sessions tree → open in the official panel under the account that owns it. */
+  async openSessionInPanel(session: SessionInfo, owner: Profile): Promise<void> {
+    if (!this.panelServes(owner)) {
+      void vscode.window.showInformationMessage(`官方面板無法可靠地使用「${owner.label}」的設定目錄，改在終端機開啟。`);
+      return this.continueSession(session, owner, { switchActive: false, source: owner, mode: 'resume', dest: 'terminal' });
+    }
+    if (this.registry.activeId() !== owner.id && !(await this.switcher.switchTo(owner.id, { quiet: true }))) return;
+    await this.reopenInPanel(session);
   }
 
   async openBrief(session: SessionInfo): Promise<void> {

@@ -2,7 +2,7 @@
   "name": "claude-account-switcher",
   "displayName": "Claude Account Switcher",
   "description": "管理多組 Claude Code 帳號（個人 Pro / 公司 Team），一鍵切換、監控 5 小時 / 7 天用量與重置時間，切換時接續同一段對話。",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "publisher": "gilbertli",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -47,6 +47,12 @@
         "title": "切換帳號並接續對話",
         "category": "Claude Accounts",
         "icon": "$(debug-continue)"
+      },
+      {
+        "command": "claudeAccounts.reopenInPanel",
+        "title": "在目前帳號重新開啟面板中的對話",
+        "category": "Claude Accounts",
+        "icon": "$(window)"
       },
       {
         "command": "claudeAccounts.switchTo",
@@ -175,6 +181,12 @@
         "command": "claudeAccounts.session.copyId",
         "title": "複製 Session ID",
         "category": "Claude Accounts"
+      },
+      {
+        "command": "claudeAccounts.session.openInPanel",
+        "title": "在官方 Claude Code 面板開啟",
+        "category": "Claude Accounts",
+        "icon": "$(window)"
       }
     ],
     "viewsContainers": {
@@ -215,6 +227,11 @@
           "command": "claudeAccounts.sessions.refresh",
           "when": "view == claudeAccounts.sessions",
           "group": "navigation"
+        },
+        {
+          "command": "claudeAccounts.reopenInPanel",
+          "when": "view == claudeAccounts.usageView && config.claudeAccounts.switchMode == swap",
+          "group": "more@0"
         },
         {
           "command": "claudeAccounts.importAccounts",
@@ -269,6 +286,11 @@
           "group": "1_continue@2"
         },
         {
+          "command": "claudeAccounts.session.openInPanel",
+          "when": "view == claudeAccounts.sessions && viewItem =~ /^session/",
+          "group": "1_continue@3"
+        },
+        {
           "command": "claudeAccounts.session.brief",
           "when": "view == claudeAccounts.sessions && viewItem =~ /^session/",
           "group": "2_view@1"
@@ -316,6 +338,10 @@
         {
           "command": "claudeAccounts.captureCurrentLogin",
           "when": "config.claudeAccounts.switchMode == swap"
+        },
+        {
+          "command": "claudeAccounts.session.openInPanel",
+          "when": "false"
         }
       ]
     },
@@ -465,6 +491,26 @@
           ],
           "default": "ask",
           "description": "切換帳號接續對話時的方式。"
+        },
+        "claudeAccounts.handoff.openIn": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "panel",
+            "terminal"
+          ],
+          "enumDescriptions": [
+            "自動：有安裝官方 Claude Code 擴充套件、且對話可由面板開啟時，在面板接續；否則用終端機",
+            "官方 Claude Code 面板（切換模式，或目標帳號是預設 ~/.claude 時）",
+            "整合式終端機（claude --resume）"
+          ],
+          "default": "auto",
+          "description": "接續對話時要在哪裡開啟。"
+        },
+        "claudeAccounts.handoff.panelPrompt": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "在官方面板重新開啟對話時帶入的第一句話（例如 `繼續`）。依官方擴充套件版本，可能只填入輸入框，也可能直接送出。留空則不帶文字，由你自己輸入。"
         },
         "claudeAccounts.handoff.briefPrompt": {
           "type": "string",

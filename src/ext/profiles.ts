@@ -70,7 +70,11 @@ export class ProfileRegistry implements vscode.Disposable {
 
   /** Profiles usable in the current mode (swap mode needs saved credentials, except the live one). */
   usable(): Profile[] {
-    if (config.mode === 'isolated') return this.list();
+    if (config.mode === 'isolated') {
+      // Accounts added in swap mode all live in ~/.claude; in isolated mode only one profile can own that dir.
+      const def = this.defaultProfile()?.id;
+      return this.list().filter((p) => !isDefaultConfigDir(p.configDir) || p.id === def);
+    }
     const active = this.activeId();
     return this.list().filter((p) => p.vault || p.id === active);
   }

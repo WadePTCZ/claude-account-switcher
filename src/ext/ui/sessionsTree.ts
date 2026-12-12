@@ -39,7 +39,7 @@ export class SessionsTree implements vscode.TreeDataProvider<Node>, vscode.Dispo
   private async load(): Promise<Node[]> {
     const folders = vscode.workspace.workspaceFolders ?? [];
     if (!folders.length) return [{ kind: 'empty', text: '開啟資料夾後即可看到此專案的對話' }];
-    const profiles = config.mode === 'swap' ? [this.registry.active()] : this.registry.list();
+    const profiles = config.mode === 'swap' ? [this.registry.active()] : this.registry.usable();
     const out: Node[] = [];
     for (const p of profiles) {
       const dir = config.mode === 'swap' ? defaultConfigDir() : p.configDir;

@@ -22,6 +22,8 @@ export interface SessionInfo {
   configDir: string;
   cwd?: string;
   title?: string;
+  /** every name the session may be shown under (official panel tab label, /resume list…) */
+  titles?: string[];
   firstPrompt?: string;
   lastPrompt?: string;
   gitBranch?: string;
@@ -74,9 +76,11 @@ export function extractMeta(lines: any[], fromTail: any[]): Partial<SessionInfo>
   }
   const all = [...lines, ...fromTail];
   let customTitle: string | undefined;
+  let aiTitle: string | undefined;
   let summary: string | undefined;
   for (const l of all) {
     if (l?.type === 'custom-title' && typeof l.customTitle === 'string') customTitle = l.customTitle;
+    if (l?.type === 'ai-title' && typeof l.aiTitle === 'string') aiTitle = l.aiTitle; // rewritten as the session evolves: last wins
     if (l?.type === 'summary' && typeof l.summary === 'string') summary = l.summary;
     if (typeof l?.gitBranch === 'string' && l.gitBranch) meta.gitBranch = l.gitBranch;
     if (isRealUserPrompt(l)) meta.lastPrompt = oneLine(messageText(l.message), 200);
@@ -89,7 +93,9 @@ export function extractMeta(lines: any[], fromTail: any[]): Partial<SessionInfo>
       }
     }
   }
-  meta.title = oneLine(customTitle ?? summary ?? meta.firstPrompt, 80);
+  // Same precedence Claude Code uses: user-set name > AI title > legacy summary > first prompt.
+  meta.title = oneLine(customTitle ?? aiTitle ?? summary ?? meta.firstPrompt, 80);
+  meta.titles = [customTitle, aiTitle, summary, meta.firstPrompt].filter((t): t is string => !!t).map((t) => t.replace(/\s+/g, ' ').trim());
   return meta;
 }
 
@@ -150,7 +156,7 @@ async function projectDirCwd(dir: string): Promise<string | undefined> {
   return undefined;
 }
 
-function isInside(child: string, parent: string): boolean {
+export function isInside(child: string, parent: string): boolean {
   if (samePath(child, parent)) return true;
   const rel = path.relative(parent, child);
   return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel);
@@ -401,4 +407,21 @@ export async function buildHandoffBrief(input: BriefInput): Promise<string> {
   out.push('---');
   out.push('請以上述內容為準接續工作；若需要更早的細節，可讀取上方的 JSONL 對話紀錄。');
   return out.join('\n');
+}
+
+/**
+ * Does a tab/list label refer to a session with these titles? Labels may be truncated with "…"
+ * (or "..."), and whitespace may differ.
+ */
+export function labelMatchesTitles(label: string, titles: string[] | undefined): boolean {
+  const norm = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
+  const l = norm(label).replace(/(…|\.\.\.)$/, '').trim();
+  if (l.length < 2 || !titles?.length) return false;
+  return titles.some((t) => {
+    const n = norm(t).replace(/(…|\.\.\.)$/, '').trim();
+    if (!n) return false;
+    if (n === l) return true;
+    const [short, long] = n.length < l.length ? [n, l] : [l, n];
+    return short.length >= 8 && long.startsWith(short); // one side truncated
+  });
 }

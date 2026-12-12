@@ -5,6 +5,7 @@ import { config, onConfigChange } from './ext/config';
 import { Flows } from './ext/flows';
 import { errMsg, initLog, log } from './ext/log';
 import { UsageMonitor } from './ext/monitor';
+import { OfficialPanel } from './ext/officialPanel';
 import { Profile, ProfileRegistry } from './ext/profiles';
 import { AccountSwitcher } from './ext/switcher';
 import { ClaudeTerminals } from './ext/terminals';
@@ -31,9 +32,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<Claude
   const vault = new Vault(context.secrets);
   const tokens = new TokenProvider(registry, vault, path.join(context.globalStorageUri.fsPath, 'locks'));
   const monitor = new UsageMonitor(registry, tokens, context.globalStorageUri.fsPath);
-  const switcher = new AccountSwitcher(context, registry, vault, tokens);
+  const panel = new OfficialPanel();
+  const switcher = new AccountSwitcher(context, registry, vault, tokens, panel);
   const terminals = new ClaudeTerminals();
-  const flows = new Flows(context, registry, vault, tokens, monitor, switcher, terminals);
+  const flows = new Flows(context, registry, vault, tokens, monitor, switcher, terminals, panel);
   context.subscriptions.push(registry, monitor, terminals);
 
   // Workspace default account (unlocked binding) applies when the workspace opens.
@@ -72,6 +74,18 @@ export async function activate(context: vscode.ExtensionContext): Promise<Claude
     onConfigChange(async (e) => {
       if (e.affectsConfiguration('claudeAccounts.switchMode')) {
         await switcher.applyEnvironment();
+        if (config.mode === 'swap' && registry.list().some((p) => !p.vault && p.id !== registry.defaultProfile().id)) {
+          const pick = await vscode.window.showInformationMessage(
+            '要把各帳號在隔離模式目錄中的登入狀態匯入切換模式嗎？匯入後請別再用那些目錄執行 Claude Code，以免兩份登入憑證互相失效（若失效，重新登入即可）。',
+            '匯入',
+            '稍後',
+          );
+          if (pick === '匯入') {
+            const n = await flows.importIsolatedIntoVault();
+            void vscode.window.showInformationMessage(n ? `已匯入 ${n} 個帳號的登入狀態。` : '沒有可匯入的登入狀態，請在切換模式中重新新增帳號。');
+            void monitor.refresh();
+          }
+        }
         const pick = await vscode.window.showInformationMessage(
           `已改為${config.mode === 'isolated' ? '隔離模式（每個帳號獨立目錄）' : '切換模式（共用 ~/.claude，替換登入憑證）'}。建議重新載入視窗。`,
           '重新載入視窗',
@@ -105,6 +119,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Claude
   reg('claudeAccounts.openDashboard', () => dashboard.openPanel());
   reg('claudeAccounts.switchAccount', () => flows.switchAccount());
   reg('claudeAccounts.switchTo', async (id?: string) => (id ? switcher.switchTo(id) : flows.switchAccount()));
+  reg('claudeAccounts.reopenInPanel', () => flows.reopenInPanel());
   reg('claudeAccounts.switchAndContinue', (arg?: unknown) => flows.switchAndContinue(typeof arg === 'string' ? arg : (arg as any)?.profile?.id));
   reg('claudeAccounts.addAccount', () => flows.addAccount());
   reg('claudeAccounts.importAccounts', () => flows.importAccounts());
@@ -162,13 +177,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<Claude
       const ok = await vscode.window.showWarningMessage('這段對話目前正在執行中，再開一個會讓兩個程序同時寫入同一份紀錄。', { modal: true }, '仍要開啟');
       if (!ok) return;
     }
-    await flows.continueSession(s, node.profile, { switchActive: false, source: node.profile, mode: 'resume' });
+    await flows.continueSession(s, node.profile, { switchActive: false, source: node.profile, mode: 'resume', dest: 'terminal' });
   };
   const continueIn = async (node: SessionNode) => {
     const target = await flows.pickProfile(`把「${node.session.title ?? node.session.id}」帶到哪個帳號接續？`, { excludeId: node.profile.id, recommend: true });
     if (target) await flows.continueSession(node.session, target, { switchActive: true, source: node.profile });
   };
   reg('claudeAccounts.session.resume', resumeHere);
+  reg('claudeAccounts.session.openInPanel', (node: SessionNode) => flows.openSessionInPanel(node.session, node.profile));
   reg('claudeAccounts.session.continueIn', continueIn);
   reg('claudeAccounts.session.brief', (node: SessionNode) => flows.openBrief(node.session));
   reg('claudeAccounts.session.openTranscript', async (node: SessionNode) => {
@@ -181,7 +197,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<Claude
   reg('claudeAccounts.session.actions', async (node: SessionNode) => {
     if (!node || node.kind !== 'session') return;
     const items = [
-      { label: `$(debug-continue) 在「${node.profile.label}」接續`, description: 'claude --resume', run: () => resumeHere(node) },
+      ...(flows.panelServes(node.profile)
+        ? [{ label: `$(window) 在官方 Claude Code 面板開啟`, description: node.profile.label, run: () => flows.openSessionInPanel(node.session, node.profile) }]
+        : []),
+      { label: `$(terminal) 在「${node.profile.label}」的終端機接續`, description: 'claude --resume', run: () => resumeHere(node) },
       { label: '$(arrow-swap) 換到其他帳號接續…', run: () => continueIn(node) },
       { label: '$(note) 檢視交接摘要', run: () => flows.openBrief(node.session) },
       { label: '$(go-to-file) 開啟對話紀錄（JSONL）', run: () => vscode.commands.executeCommand('claudeAccounts.session.openTranscript', node) },
@@ -190,6 +209,28 @@ export async function activate(context: vscode.ExtensionContext): Promise<Claude
     const pick = await vscode.window.showQuickPick(items, { placeHolder: node.session.title ?? node.session.id });
     await pick?.run();
   });
+
+  // Official-panel users get the panel-friendly mode suggested once (also shown to people upgrading).
+  const suggestKey = 'claudeAccounts.suggestedSwapForPanel';
+  const explicitMode = vscode.workspace.getConfiguration('claudeAccounts').inspect('switchMode');
+  if (
+    panel.installed() &&
+    config.mode === 'isolated' &&
+    explicitMode?.globalValue === undefined &&
+    explicitMode?.workspaceValue === undefined &&
+    !context.globalState.get(suggestKey)
+  ) {
+    await context.globalState.update(suggestKey, true);
+    void vscode.window
+      .showInformationMessage(
+        '偵測到官方 Claude Code 擴充套件。如果你主要在它的面板對話，建議改用「切換模式」：切換帳號後可以在面板中接續同一段對話。',
+        '改用切換模式',
+        '維持隔離模式',
+      )
+      .then((pick) => {
+        if (pick === '改用切換模式') void vscode.workspace.getConfiguration('claudeAccounts').update('switchMode', 'swap', vscode.ConfigurationTarget.Global);
+      });
+  }
 
   // First run.
   if (!context.globalState.get('claudeAccounts.welcomed')) {

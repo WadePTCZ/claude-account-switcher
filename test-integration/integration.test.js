@@ -333,3 +333,108 @@ test('isolated mode: add account (new dir + shared config + login detection), se
   }
   assert.equal(vscode.__log.error.length, 0, 'no errors logged: ' + vscode.__log.error.join(' | '));
 });
+
+test('swap mode + official panel: company at 99% → personal Pro, same conversation reopened in the panel', async () => {
+  vscode.__overrides['claudeAccounts.switchMode'] = 'swap';
+  vscode.__officialInstalled = true;
+  vscode.__log.error.length = 0;
+  const opened = [];
+  vscode.__commands.set('claude-vscode.editor.open', (...args) => opened.push(args));
+  const claude = path.join(HOME, '.claude');
+  const repo = path.join(HOME, 'repo');
+  vscode.workspace.workspaceFolders = [{ name: 'repo', uri: vscode.Uri.file(repo), index: 0 }];
+
+  // ~/.claude starts on the personal account; save it, then log into the company account and save that.
+  fs.writeFileSync(path.join(claude, '.credentials.json'), creds('tokA'));
+  fs.writeFileSync(path.join(HOME, '.claude.json'), JSON.stringify({ oauthAccount: oauthAccount('A'), numStartups: 1 }));
+  const ext = require(path.join(OUT, 'extension.js'));
+  const ctx = makeContext(path.join(HOME, 'storage-panel'));
+  const api = await ext.activate(ctx);
+  try {
+    vscode.__script.inputs.push('個人 Pro');
+    await vscode.commands.executeCommand('claudeAccounts.captureCurrentLogin');
+    const personal = api.registry.active();
+    fs.writeFileSync(path.join(claude, '.credentials.json'), creds('tokB'));
+    fs.writeFileSync(path.join(HOME, '.claude.json'), JSON.stringify({ oauthAccount: oauthAccount('B'), numStartups: 1 }));
+    vscode.__script.inputs.push('公司 Team');
+    await vscode.commands.executeCommand('claudeAccounts.captureCurrentLogin');
+    const company = api.registry.active();
+    assert.equal(company.label, '公司 Team');
+
+    // The company conversation, open in an official-panel tab and still running.
+    const SID3 = '33333333-3333-4333-8333-333333333333';
+    const dir = path.join(claude, 'projects', encodeProjectDirName(repo));
+    const ts = new Date().toISOString();
+    fs.writeFileSync(
+      path.join(dir, `${SID3}.jsonl`),
+      [
+        { type: 'user', sessionId: SID3, cwd: repo, timestamp: ts, message: { role: 'user', content: '幫我整理 ZAP 掃描結果做簡報' } },
+        { type: 'ai-title', sessionId: SID3, aiTitle: 'OWASP ZAP 結合 Laya 弱掃系統' },
+        { type: 'assistant', sessionId: SID3, timestamp: ts, requestId: 'r9', message: { id: 'm9', model: 'claude-opus-5-5', content: [{ type: 'text', text: '第八輪完成了' }], usage: { input_tokens: 10, output_tokens: 500, cache_creation_input_tokens: 2000, cache_read_input_tokens: 148000 } } },
+      ]
+        .map((l) => JSON.stringify(l))
+        .join('\n') + '\n',
+    );
+    fs.mkdirSync(path.join(claude, 'sessions'), { recursive: true });
+    fs.writeFileSync(path.join(claude, 'sessions', `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: SID3, cwd: repo }));
+    vscode.__addPanelTab('OWASP ZAP 結合 Laya 弱掃系統', 2);
+
+    // "切換並接續對話" to the personal account
+    vscode.__script.quickPicks.push((items) => {
+      assert.equal(items[0].session.id, SID3, 'conversation in the focused panel tab is offered first');
+      assert.match(items[0].description, /目前分頁/);
+      return items[0];
+    });
+    vscode.__script.quickPicks.push((items) => {
+      assert.equal(items[0].dest, 'panel', 'panel is the first (recommended) option');
+      assert.match(items[0].detail, /\/compact/, 'large context → cost hint');
+      return items[0];
+    });
+    vscode.__script.messages.push((buttons) => {
+      assert.ok(buttons.includes('關閉並接續'));
+      return '關閉並接續';
+    });
+    await vscode.commands.executeCommand('claudeAccounts.switchAndContinue', personal.id);
+
+    assert.deepEqual(vscode.window.tabGroups.closed, ['OWASP ZAP 結合 Laya 弱掃系統'], 'old company tab closed first');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(claude, '.credentials.json'), 'utf8')).claudeAiOauth.accessToken, 'tokA', 'personal login is live');
+    assert.equal(api.registry.activeId(), personal.id);
+    assert.deepEqual(opened.at(-1), [SID3, undefined, 2], 'same conversation reopened in the same editor column');
+    assert.ok(vscode.__log.messages.some(([, m]) => /在 Claude Code 面板重新開啟「OWASP ZAP 結合 Laya 弱掃系統」/.test(m)));
+    const vaultB = JSON.parse(ctx.secrets.__map.get(`claudeAccounts.vault.${company.id}`));
+    assert.equal(JSON.parse(vaultB.credentials).claudeAiOauth.accessToken, 'tokB', 'company login kept for later');
+
+    // Later: plain switch back with the panel tab open → offer to reopen it under the new account.
+    vscode.__addPanelTab('OWASP ZAP 結合 Laya 弱掃系統', 2);
+    vscode.__script.messages.push((rest) => {
+      assert.ok(rest.includes('切換並重開分頁'));
+      assert.match(rest[0].detail, /重新開啟同一段對話/);
+      return '切換並重開分頁';
+    });
+    vscode.__script.messages.push(undefined); // the "已切換" toast
+    await vscode.commands.executeCommand('claudeAccounts.switchTo', company.id);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(claude, '.credentials.json'), 'utf8')).claudeAiOauth.accessToken, 'tokB');
+    assert.equal(vscode.window.tabGroups.closed.length, 2);
+    assert.deepEqual(opened.at(-1), [SID3, undefined, 2]);
+    assert.ok(vscode.__log.messages.some(([, m]) => /重新開啟 1 個 Claude Code 面板分頁/.test(m)));
+
+    // "重開目前對話" after a plain switch: focused tab → same conversation, with the configured prompt.
+    vscode.__overrides['claudeAccounts.handoff.panelPrompt'] = '繼續';
+    vscode.__addPanelTab('OWASP ZAP 結合 Laya 弱掃系統', 2);
+    await vscode.commands.executeCommand('claudeAccounts.reopenInPanel');
+    assert.deepEqual(opened.at(-1), [SID3, '繼續', 2]);
+    delete vscode.__overrides['claudeAccounts.handoff.panelPrompt'];
+
+    // Without the command (older official extension) the documented URI handler is used.
+    vscode.__commands.delete('claude-vscode.editor.open');
+    vscode.__addPanelTab('OWASP ZAP 結合 Laya 弱掃系統', 2);
+    await vscode.commands.executeCommand('claudeAccounts.reopenInPanel');
+    assert.match(vscode.__log.external.at(-1), new RegExp(`^vscode://anthropic\\.claude-code/open\\?session=${SID3}$`));
+  } finally {
+    ctx.subscriptions.forEach((d) => d.dispose());
+    delete vscode.__overrides['claudeAccounts.switchMode'];
+    vscode.__officialInstalled = false;
+    fs.rmSync(path.join(claude, 'sessions'), { recursive: true, force: true });
+  }
+  assert.equal(vscode.__log.error.length, 0, 'no errors logged: ' + vscode.__log.error.join(' | '));
+});

@@ -3,7 +3,7 @@
 const path = require('path');
 const pkg = require('../package.json');
 
-const log = { info: [], warn: [], error: [], messages: [], terminals: [], configUpdates: [] };
+const log = { info: [], warn: [], error: [], messages: [], terminals: [], configUpdates: [], external: [] };
 const script = { quickPicks: [], inputs: [], messages: [] }; // queued answers
 
 class EventEmitter {
@@ -19,8 +19,37 @@ class MarkdownString {
   appendMarkdown(s) { this.value += s; return this; }
 }
 class TreeItem { constructor(label, state) { this.label = label; this.collapsibleState = state; } }
+class TabInputWebview { constructor(viewType) { this.viewType = viewType; } }
+
+// editor tab groups (for the official Claude Code panel tabs)
+const tabGroups = {
+  all: [],
+  activeTabGroup: undefined,
+  closed: [],
+  async close(tabs) {
+    for (const t of [].concat(tabs)) {
+      this.closed.push(t.label);
+      t.group.tabs = t.group.tabs.filter((x) => x !== t);
+      if (t.group.activeTab === t) t.group.activeTab = undefined;
+    }
+    return true;
+  },
+};
+function addPanelTab(label, viewColumn = 2) {
+  let g = tabGroups.all.find((x) => x.viewColumn === viewColumn);
+  if (!g) {
+    g = { viewColumn, tabs: [], activeTab: undefined, isActive: true };
+    tabGroups.all.push(g);
+  }
+  const tab = { label, input: new TabInputWebview('mainThreadWebview-claudeVSCodePanel'), group: g, isActive: true };
+  g.tabs.push(tab);
+  g.activeTab = tab;
+  tabGroups.activeTabGroup = g;
+  return tab;
+}
 const Uri = {
   file: (p) => ({ fsPath: p, path: p, scheme: 'file', toString: () => 'file://' + p }),
+  parse: (s) => ({ scheme: s.split(':')[0], toString: () => s }),
   joinPath: (u, ...parts) => Uri.file(path.join(u.fsPath, ...parts)),
 };
 
@@ -57,15 +86,18 @@ function nextAnswer(queue, items) {
 }
 
 const vscode = {
-  EventEmitter, Disposable, ThemeColor, ThemeIcon, MarkdownString, TreeItem, Uri,
+  EventEmitter, Disposable, ThemeColor, ThemeIcon, MarkdownString, TreeItem, Uri, TabInputWebview,
   StatusBarAlignment: { Left: 1, Right: 2 },
   TreeItemCollapsibleState: { None: 0, Collapsed: 1, Expanded: 2 },
   ProgressLocation: { Notification: 15 },
   ViewColumn: { Active: -1, Beside: -2 },
   ConfigurationTarget: { Global: 1, Workspace: 2 },
   version: '1.95.0-mock',
-  env: { shell: '/bin/bash', clipboard: { writeText: async () => {} }, remoteName: undefined },
-  extensions: { getExtension: (id) => (id === 'anthropic.claude-code' && vscode.__officialInstalled ? { id } : undefined) },
+  env: {
+    shell: '/bin/bash', uriScheme: 'vscode', clipboard: { writeText: async () => {} }, remoteName: undefined,
+    openExternal: async (uri) => { log.external.push(String(uri)); return true; },
+  },
+  extensions: { getExtension: (id) => (id === 'anthropic.claude-code' && vscode.__officialInstalled ? { id, isActive: true, activate: async () => {} } : undefined) },
   workspace: {
     name: 'repo',
     workspaceFolders: [],
@@ -82,7 +114,10 @@ const vscode = {
     }),
     createStatusBarItem: () => ({ text: '', tooltip: undefined, show() {}, dispose() {} }),
     showInformationMessage: async (msg, ...rest) => { log.messages.push(['info', msg]); return nextAnswer(script.messages, rest); },
-    showWarningMessage: async (msg, ...rest) => { log.messages.push(['warn', msg]); return nextAnswer(script.messages, rest); },
+    showWarningMessage: async (msg, ...rest) => {
+      log.messages.push(['warn', msg, rest[0] && typeof rest[0] === 'object' ? rest[0].detail : undefined]);
+      return nextAnswer(script.messages, rest);
+    },
     showErrorMessage: async (msg, ...rest) => { log.messages.push(['error', msg]); log.error.push(msg); return undefined; },
     showQuickPick: async (items) => nextAnswer(script.quickPicks, await items),
     showInputBox: async () => nextAnswer(script.inputs),
@@ -96,6 +131,7 @@ const vscode = {
       return t;
     },
     onDidCloseTerminal: terminalCloseEmitter.event,
+    tabGroups,
     createTreeView: () => ({ visible: false, onDidChangeVisibility: () => new Disposable(), dispose() {} }),
     registerWebviewViewProvider: () => new Disposable(),
     createWebviewPanel: () => ({
@@ -106,6 +142,7 @@ const vscode = {
   commands: {
     registerCommand: (id, fn) => { commands.set(id, fn); return new Disposable(() => commands.delete(id)); },
     executeCommand: async (id, ...args) => { const fn = commands.get(id); return fn ? fn(...args) : undefined; },
+    getCommands: async () => [...commands.keys()],
   },
   __log: log,
   __script: script,
@@ -113,6 +150,7 @@ const vscode = {
   __commands: commands,
   __fireConfig: (key) => configEmitter.fire({ affectsConfiguration: (s) => key.startsWith(s) || s.startsWith(key) }),
   __officialInstalled: false,
+  __addPanelTab: addPanelTab,
 };
 
 function memento() {

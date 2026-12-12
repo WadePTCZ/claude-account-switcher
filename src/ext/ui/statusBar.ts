@@ -44,7 +44,9 @@ export class AccountStatusBar implements vscode.Disposable {
 
   private tooltip(views: ProfileView[]): vscode.MarkdownString {
     const md = new vscode.MarkdownString(undefined, true);
-    md.isTrusted = { enabledCommands: ['claudeAccounts.switchTo', 'claudeAccounts.openDashboard', 'claudeAccounts.switchAndContinue', 'claudeAccounts.refreshUsage'] };
+    md.isTrusted = {
+      enabledCommands: ['claudeAccounts.switchTo', 'claudeAccounts.openDashboard', 'claudeAccounts.switchAndContinue', 'claudeAccounts.refreshUsage', 'claudeAccounts.reopenInPanel'],
+    };
     md.supportThemeIcons = true;
     md.appendMarkdown(`**Claude 帳號**（${config.mode === 'isolated' ? '隔離模式' : '切換模式'}）\n\n`);
     md.appendMarkdown('| 帳號 | 方案 | 5 小時 | 7 天 | |\n|---|---|---|---|---|\n');
@@ -64,6 +66,7 @@ export class AccountStatusBar implements vscode.Disposable {
     md.appendMarkdown(
       `\n[$(graph) 開啟面板](command:claudeAccounts.openDashboard) · [$(arrow-swap) 切換並接續對話](command:claudeAccounts.switchAndContinue) · [$(refresh) 重新整理](command:claudeAccounts.refreshUsage)`,
     );
+    if (config.mode === 'swap') md.appendMarkdown(` · [$(window) 重開目前對話](command:claudeAccounts.reopenInPanel)`);
     return md;
   }
 

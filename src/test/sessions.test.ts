@@ -157,3 +157,19 @@ test('localStats: model family names', () => {
   assert.equal(modelFamily('claude-haiku-4-5-20251001'), 'Haiku 4.5');
   assert.equal(modelFamily('claude-opus-5-5'), 'Opus 5.5');
 });
+
+test('sessions: ai-title / custom-title precedence and tab-label matching', async () => {
+  const { extractMeta, labelMatchesTitles } = await import('../core/sessions');
+  const lines = [
+    { type: 'user', cwd: '/r', message: { content: '幫我整理 ZAP 掃描結果做簡報' } },
+    { type: 'ai-title', aiTitle: '舊標題' },
+    { type: 'ai-title', aiTitle: 'OWASP ZAP 結合 Laya 弱掃系統' },
+  ];
+  const m = extractMeta(lines, []);
+  assert.equal(m.title, 'OWASP ZAP 結合 Laya 弱掃系統', 'last ai-title wins over the first prompt');
+  assert.equal(extractMeta([...lines, { type: 'custom-title', customTitle: '我的名字' }], []).title, '我的名字');
+  assert.ok(labelMatchesTitles('OWASP ZAP 結合 Laya 弱掃系統', m.titles));
+  assert.ok(labelMatchesTitles('OWASP ZAP 結合 Laya…', m.titles), 'truncated tab label');
+  assert.ok(!labelMatchesTitles('OWASP', m.titles), 'too short to be sure');
+  assert.ok(!labelMatchesTitles('Another chat', m.titles));
+});

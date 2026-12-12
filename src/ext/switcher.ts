@@ -10,14 +10,18 @@ import { fetchProfile } from '../core/anthropicApi';
 import { AccountIdentity, identityFromOAuthAccount, mergeIdentity, readOAuthAccountRaw, writeOAuthAccount } from '../core/accountInfo';
 import { isExpired, parseCredentialBlob, primaryCredentialLocation, readCredentials } from '../core/credentials';
 import { defaultConfigDir, envValueForConfigDir } from '../core/paths';
-import { liveSessions } from '../core/sessions';
+import { labelMatchesTitles, listSessionsForCwd, liveSessions, SessionInfo } from '../core/sessions';
 import { config } from './config';
 import { errMsg, log } from './log';
+import { OFFICIAL_EXTENSION_ID, OfficialPanel } from './officialPanel';
 import { Profile, ProfileRegistry } from './profiles';
 import { TokenProvider } from './tokens';
 import { Vault } from './vault';
 
-export const OFFICIAL_EXTENSION_ID = 'anthropic.claude-code';
+/** Official-panel tabs to close before a swap and reopen (same conversation) right after it. */
+interface ReopenPlan {
+  items: { tab: vscode.Tab; session: SessionInfo }[];
+}
 
 export interface SwitchOptions {
   quiet?: boolean;
@@ -31,6 +35,7 @@ export class AccountSwitcher {
     private readonly registry: ProfileRegistry,
     private readonly vault: Vault,
     private readonly tokens: TokenProvider,
+    private readonly panel: OfficialPanel,
   ) {}
 
   /** Make this window's terminals / the official extension point at the active account. */
@@ -85,39 +90,65 @@ export class AccountSwitcher {
       await this.applyEnvironment();
       return true;
     }
-    const ok = config.mode === 'swap' ? await this.swapTo(target, current, opts) : true;
-    if (!ok) return false;
+    const result = config.mode === 'swap' ? await this.swapTo(target, current, opts) : { ok: true, reopen: undefined };
+    if (!result.ok) return false;
     await this.registry.setActive(target.id);
     const officialChanged = await this.applyEnvironment();
     log.info(`切換帳號：${current?.label ?? '—'} → ${target.label}（${config.mode}）`);
-    if (!opts.quiet) this.announce(target, officialChanged);
+    let reopened = 0;
+    for (const { session, column } of result.reopen ?? []) {
+      if (await this.panel.openSession(session.id, { viewColumn: column })) reopened++;
+    }
+    if (!opts.quiet) this.announce(target, officialChanged, reopened);
     return true;
   }
 
-  private announce(target: Profile, officialChanged: boolean): void {
-    const actions = ['開啟 Claude 終端機'];
-    const official = !!vscode.extensions.getExtension(OFFICIAL_EXTENSION_ID);
-    if (official && (officialChanged || config.mode === 'swap')) actions.push('重新載入視窗');
-    const tail =
-      config.mode === 'isolated'
-        ? '新開的終端機會使用此帳號；已開啟的終端機需重新啟動（或用「切換並接續對話」）。'
-        : '執行中的 Claude Code 需重新啟動才會改用新帳號。';
+  private announce(target: Profile, officialChanged: boolean, reopened = 0): void {
+    const official = this.panel.installed();
+    const actions: string[] = [];
+    let tail: string;
+    if (config.mode === 'swap') {
+      tail = reopened
+        ? `已用新帳號重新開啟 ${reopened} 個 Claude Code 面板分頁，可以直接接著輸入。`
+        : official
+          ? '官方面板已開啟的對話：直接輸入通常就會改用新帳號；若仍顯示額度已用完，按「重開目前對話」。終端機中的 Claude Code 則需重新啟動。'
+          : '執行中的 Claude Code 可能要重新啟動才會改用新帳號。';
+      if (official && !reopened) actions.push('重開目前對話');
+    } else {
+      tail = '新開的終端機會使用此帳號；已開啟的終端機需重新啟動（或用「切換並接續對話」）。';
+      if (official && officialChanged) actions.push('重新載入視窗');
+    }
+    actions.push('開啟 Claude 終端機');
     void vscode.window.showInformationMessage(`已切換到「${target.label}」。${tail}`, ...actions).then((pick) => {
-      if (pick === actions[0]) void vscode.commands.executeCommand('claudeAccounts.openTerminal', target.id);
+      if (pick === '開啟 Claude 終端機') void vscode.commands.executeCommand('claudeAccounts.openTerminal', target.id);
+      if (pick === '重開目前對話') void vscode.commands.executeCommand('claudeAccounts.reopenInPanel');
       if (pick === '重新載入視窗') void vscode.commands.executeCommand('workbench.action.reloadWindow');
     });
   }
 
   // ─── swap mode ────────────────────────────────────────────────────────────
 
-  private async swapTo(target: Profile, current: Profile | undefined, opts: SwitchOptions): Promise<boolean> {
-    if (current?.id === target.id) return true;
+  private async swapTo(
+    target: Profile,
+    current: Profile | undefined,
+    opts: SwitchOptions,
+  ): Promise<{ ok: boolean; reopen?: { session: SessionInfo; column: vscode.ViewColumn | undefined }[] }> {
+    const fail = { ok: false };
+    if (current?.id === target.id) return { ok: true };
     const entry = await this.vault.get(target.id);
     if (!entry) {
       void vscode.window.showErrorMessage(`「${target.label}」尚未儲存登入憑證，請先用「新增帳號」登入或「儲存目前登入」。`);
-      return false;
+      return fail;
     }
-    if (!opts.skipRunningCheck && !(await this.confirmNoRunning())) return false;
+    let plan: ReopenPlan = { items: [] };
+    if (!opts.skipRunningCheck) {
+      const checked = await this.checkRunning(target);
+      if (!checked) return fail;
+      plan = checked;
+    }
+    // Close the tabs we'll reopen *before* swapping, so their old processes can't touch the credentials.
+    const reopen: { session: SessionInfo; column: vscode.ViewColumn | undefined }[] = [];
+    for (const it of plan.items) reopen.push({ session: it.session, column: await this.panel.closeTabs([it.tab]) });
 
     const saved = await this.captureLive();
     if (saved.kind === 'unknown') {
@@ -127,10 +158,10 @@ export class AccountSwitcher {
         '儲存後切換',
         '直接切換',
       );
-      if (!pick) return false;
+      if (!pick) return fail;
       if (pick === '儲存後切換') {
         const label = await vscode.window.showInputBox({ prompt: '為目前登入的帳號命名', value: saved.identity?.email ?? '原帳號' });
-        if (!label) return false;
+        if (!label) return fail;
         await this.saveLiveAs(label);
       }
     }
@@ -152,20 +183,42 @@ export class AccountSwitcher {
       if (entry.oauthAccount) await writeOAuthAccount(dir, entry.oauthAccount);
     } catch (err) {
       void vscode.window.showErrorMessage(`切換失敗：${errMsg(err)}`);
-      return false;
+      return fail;
     }
-    return true;
+    return { ok: true, reopen };
   }
 
-  private async confirmNoRunning(): Promise<boolean> {
+  /**
+   * Swap mode: Claude Code already running on ~/.claude (panel tabs, terminals). Instead of a blanket
+   * "close everything" warning, explain what happens and offer to reopen the panel tabs we can identify
+   * (same conversation, new account). Returns undefined if the user cancels.
+   */
+  private async checkRunning(target: Profile): Promise<ReopenPlan | undefined> {
     const running = await liveSessions(defaultConfigDir());
-    if (!running.length) return true;
-    const pick = await vscode.window.showWarningMessage(
-      `有 ${running.length} 個 Claude Code 程序正在使用 ~/.claude 的登入狀態。它們會繼續使用舊帳號，並可能在更新 token 時把舊帳號寫回。建議先結束它們（/exit）再切換。`,
-      { modal: true },
-      '仍要切換',
-    );
-    return pick === '仍要切換';
+    const tabs = this.panel.claudeTabs();
+    if (!running.length && !tabs.length) return { items: [] };
+    const first = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    const sessions = tabs.length && first ? await listSessionsForCwd(defaultConfigDir(), first, 40) : [];
+    const items: ReopenPlan['items'] = [];
+    for (const tab of tabs) {
+      const hit = sessions.filter((s) => labelMatchesTitles(tab.label, s.titles)).sort((a, b) => b.mtime - a.mtime)[0];
+      if (hit && this.panel.canReopen(hit) && !items.some((i) => i.session.id === hit.id)) items.push({ tab, session: hit });
+    }
+    const canReopen = items.length > 0 && !!(await this.panel.openMethod());
+    const others = Math.max(0, running.length - items.length);
+    const detail = [
+      tabs.length ? `官方 Claude Code 面板開著 ${tabs.length} 個對話分頁${running.length ? `，共 ${running.length} 個 Claude Code 在執行` : ''}。` : `有 ${running.length} 個 Claude Code 在執行。`,
+      '切換後，執行中的 Claude Code 可能在下一次請求時就改用新帳號，也可能要重新開啟才生效。',
+      canReopen ? `「切換並重開分頁」會關閉 ${items.map((i) => `「${i.tab.label}」`).join('、')}，再以「${target.label}」重新開啟同一段對話（內容不會遺失）。` : '',
+      canReopen && others ? `其餘 ${others} 個（終端機或無法辨識的分頁）維持原狀。` : '',
+      '若有回合正在執行，建議等它完成再切換。',
+    ]
+      .filter(Boolean)
+      .join('\n');
+    const buttons = canReopen ? ['切換並重開分頁', '只切換'] : ['切換'];
+    const pick = await vscode.window.showWarningMessage(`切換到「${target.label}」`, { modal: true, detail }, ...buttons);
+    if (!pick) return undefined;
+    return pick === '切換並重開分頁' ? { items } : { items: [] };
   }
 
   /** Save the live ~/.claude credentials into the vault of whichever profile they belong to. */

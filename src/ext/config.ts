@@ -4,6 +4,7 @@ import { DEFAULT_SHARED_ITEMS } from '../core/sharedConfig';
 export type SwitchMode = 'isolated' | 'swap';
 export type TokenRefreshPolicy = 'off' | 'vaultOnly' | 'all';
 export type HandoffMode = 'ask' | 'resume' | 'brief';
+export type HandoffTarget = 'auto' | 'panel' | 'terminal';
 
 const SECTION = 'claudeAccounts';
 
@@ -55,6 +56,15 @@ export const config = {
   get handoffMode(): HandoffMode {
     const v = cfg().get<string>('handoff.defaultMode', 'ask');
     return v === 'resume' || v === 'brief' ? v : 'ask';
+  },
+  /** Where a continued conversation opens: the official Claude Code panel or a terminal. */
+  get handoffOpenIn(): HandoffTarget {
+    const v = cfg().get<string>('handoff.openIn', 'auto');
+    return v === 'panel' || v === 'terminal' ? v : 'auto';
+  },
+  /** Text placed in the prompt box when a conversation is reopened in the official panel (e.g. 繼續). */
+  get panelPrompt(): string {
+    return cfg().get<string>('handoff.panelPrompt', '') ?? '';
   },
   get briefPrompt(): string {
     return (
