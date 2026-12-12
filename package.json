@@ -2,7 +2,7 @@
   "name": "claude-account-switcher",
   "displayName": "Claude Account Switcher",
   "description": "管理多組 Claude Code 帳號（個人 Pro / 公司 Team），一鍵切換、監控 5 小時 / 7 天用量與重置時間，切換時接續同一段對話。",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "publisher": "gilbertli",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -383,7 +383,7 @@
         "claudeAccounts.claudeCommand": {
           "type": "string",
           "default": "claude",
-          "description": "啟動 Claude Code 的指令（例如自訂路徑）。",
+          "description": "啟動 Claude Code 的指令或完整路徑。保持預設 claude 時，若 claude 不在 PATH 上，會自動改用 ~/.local/bin 或官方 Claude Code 擴充套件內附的執行檔。",
           "order": 2
         },
         "claudeAccounts.loginArgs": {

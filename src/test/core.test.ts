@@ -7,8 +7,9 @@ import * as path from 'path';
 import { test } from 'node:test';
 import { identityFromOAuthAccount, identityFromProfileResponse, planLabel, writeOAuthAccount, readIdentity, sameLogin } from '../core/accountInfo';
 import { FileCredentialLocation, isExpired, parseCredentialBlob, readCredentials, withUpdatedTokens } from '../core/credentials';
+import { findClaudeExecutable } from '../core/claudeCli';
 import { encodeProjectDirName, isInsideProjectsDir, keychainServiceName, normalizeDir, KEYCHAIN_BASE_SERVICE } from '../core/paths';
-import { buildClaudeCommand, detectShellKind } from '../core/shell';
+import { buildClaudeCommand, detectShellKind, quoteExecutable } from '../core/shell';
 import { effectiveWindow, headroomScore, mergeSnapshots, normalizeApiUsage, normalizeStatuslineUsage, parseTime } from '../core/usage';
 import { compactHistory, estimateEta, formatDuration, formatShortDuration, severity } from '../core/usageMath';
 import { linkSharedItems } from '../core/sharedConfig';
@@ -190,6 +191,31 @@ test('shell: env is set inline for each shell family', () => {
   assert.equal(detectShellKind('/usr/bin/fish'), 'fish');
   assert.equal(detectShellKind('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'), 'pwsh');
   assert.equal(detectShellKind('/bin/zsh'), 'posix');
+});
+
+test('shell: executable paths with spaces still run in every shell', () => {
+  const exe = 'C:\\Program Files\\Claude\\claude.exe';
+  assert.equal(buildClaudeCommand('cmd', quoteExecutable('cmd', exe), ['auth', 'login'], undefined), 'set "CLAUDE_CONFIG_DIR=" && "C:\\Program Files\\Claude\\claude.exe" auth login');
+  assert.equal(buildClaudeCommand('pwsh', quoteExecutable('pwsh', exe), ['auth', 'login'], 'C:\\p'), "$env:CLAUDE_CONFIG_DIR='C:\\p'; & 'C:\\Program Files\\Claude\\claude.exe' auth login");
+  assert.equal(quoteExecutable('pwsh', 'C:\\Users\\me\\.local\\bin\\claude.exe'), 'C:\\Users\\me\\.local\\bin\\claude.exe', 'no spaces → unchanged');
+  assert.equal(quoteExecutable('posix', '/home/a b/.local/bin/claude'), "'/home/a b/.local/bin/claude'");
+});
+
+test('claudeCli: uses an installed claude only when the bare command is not on PATH', async () => {
+  const files = new Set<string>();
+  const isFile = async (f: string) => [...files].some((x) => x.toLowerCase() === f.toLowerCase()); // like NTFS
+  const win = { home: 'C:\\Users\\me', platform: 'win32' as const, isFile, env: { PATH: 'C:\\Windows\\System32;"C:\\tools"', PATHEXT: '.COM;.EXE;.BAT;.CMD' } };
+  assert.equal(await findClaudeExecutable(win), undefined, 'nothing installed → keep `claude`');
+  files.add('C:\\Users\\me\\.local\\bin\\claude.exe');
+  assert.equal(await findClaudeExecutable(win), 'C:\\Users\\me\\.local\\bin\\claude.exe', 'native install whose folder is not on PATH');
+  files.add('C:\\tools\\claude.cmd');
+  assert.equal(await findClaudeExecutable(win), undefined, 'on PATH (quoted entry, PATHEXT) → keep `claude`');
+  files.clear();
+  const ext = 'C:\\Users\\me\\.vscode\\extensions\\anthropic.claude-code-2.1.333-win32-x64';
+  files.add(ext + '\\resources\\native-binary\\claude.exe');
+  assert.equal(await findClaudeExecutable({ ...win, bundledDirs: [ext] }), ext + '\\resources\\native-binary\\claude.exe', "official extension's bundled binary");
+  const linux = { home: '/home/me', platform: 'linux' as const, env: { PATH: '/usr/bin:/bin' }, isFile: async (f: string) => f === '/home/me/.local/bin/claude' };
+  assert.equal(await findClaudeExecutable(linux), '/home/me/.local/bin/claude');
 });
 
 test('shell: posix command actually runs with the right env', { skip: process.platform === 'win32' }, () => {

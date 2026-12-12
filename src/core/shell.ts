@@ -27,6 +27,12 @@ export function quoteArg(kind: ShellKind, s: string): string {
   }
 }
 
+/** An executable path as the first word of a command line; PowerShell runs a quoted path only after `&`. */
+export function quoteExecutable(kind: ShellKind, exe: string): string {
+  const q = quoteArg(kind, exe);
+  return kind === 'pwsh' && q !== exe ? `& ${q}` : q;
+}
+
 /**
  * @param envValue exact CLAUDE_CONFIG_DIR value, or undefined to make sure it is unset (default ~/.claude)
  */

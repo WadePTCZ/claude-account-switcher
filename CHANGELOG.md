@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.1 — 2026-12-01
+
+- 修正：`claude` 不在 PATH 上時（例如原生安裝的 `%USERPROFILE%\.local\bin` 沒加進 PATH，或只裝了官方 VS Code 擴充套件），登入與 Claude 終端機會出現「'claude' 不是內部或外部命令」。現在會自動改用 `~/.local/bin` 或官方擴充套件內附的 claude 執行檔
+- `claudeAccounts.claudeCommand` 填完整路徑時，路徑含空白也能執行（命令提示字元、PowerShell、bash 都會正確加上引號）
+
 ## 1.2.0 — 2026-12-01
 
 - 修正：新增帳號後登入沒有完成，該帳號會卡在清單裡——切換模式下看不到也無法移除或重新登入，用同一個名稱再新增又被擋成「已有同名帳號」

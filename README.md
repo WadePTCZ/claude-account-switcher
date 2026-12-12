@@ -39,10 +39,10 @@
 
 ## 安裝
 
-到 [GitHub Releases](https://github.com/WadePTCZ/claude-account-switcher/releases) 下載 `claude-account-switcher-1.2.0.vsix`，再用下列任一方式安裝：
+到 [GitHub Releases](https://github.com/WadePTCZ/claude-account-switcher/releases) 下載 `claude-account-switcher-1.2.1.vsix`，再用下列任一方式安裝：
 
 ```bash
-code --install-extension claude-account-switcher-1.2.0.vsix
+code --install-extension claude-account-switcher-1.2.1.vsix
 ```
 
 或在 VS Code 擴充功能面板右上角「⋯ → 從 VSIX 安裝」。
@@ -177,7 +177,7 @@ code --install-extension claude-account-switcher-1.2.0.vsix
 |---|---|---|
 | `claudeAccounts.switchMode` | `isolated` | 切換模式 |
 | `claudeAccounts.profilesRoot` | `~/.claude-profiles` | 新帳號設定目錄位置 |
-| `claudeAccounts.claudeCommand` | `claude` | 啟動 Claude Code 的指令 |
+| `claudeAccounts.claudeCommand` | `claude` | 啟動 Claude Code 的指令或完整路徑；`claude` 不在 PATH 上時自動改用 `~/.local/bin` 或官方擴充套件內附的執行檔 |
 | `claudeAccounts.loginArgs` | `auth login` | 登入參數（SSO：`auth login --sso`） |
 | `claudeAccounts.workspaceAccount` | （空） | 此工作區預設使用的帳號（名稱、Email 或 ID）；一般用「將此工作區綁定到帳號」即可，不必手動設定 |
 | `claudeAccounts.usage.enabled` | `true` | 查詢用量 API |
@@ -207,7 +207,7 @@ code --install-extension claude-account-switcher-1.2.0.vsix
 
 ## 疑難排解
 
-- **終端機顯示「'claude' 不是內部或外部命令」**：Claude Code CLI 不在 PATH 上（例如原生安裝的 `%USERPROFILE%\.local\bin` 沒有加進 PATH）。把設定 `claudeAccounts.claudeCommand` 改成 claude 執行檔的完整路徑，例如 `C:\Users\<使用者>\.local\bin\claude.exe`（此版本的路徑不能含空白）。
+- **終端機顯示「'claude' 不是內部或外部命令」**：Claude Code CLI 不在 PATH 上（例如原生安裝的 `%USERPROFILE%\.local\bin` 沒有加進 PATH）。1.2.1 起會自動改用 `~/.local/bin` 或官方 Claude Code 擴充套件內附的 claude；仍找不到時，把設定 `claudeAccounts.claudeCommand` 改成 claude 執行檔的完整路徑。
 - **登入時瀏覽器沒有自動開啟**：切到終端機分頁「Claude 登入 · <帳號名稱>」，Claude Code 會在那裡顯示登入網址；按住 Ctrl 點網址（或複製到瀏覽器）完成登入。頁面若顯示一段代碼，貼回終端機。
 - **新增的帳號其實是同一個登入**：執行 `claude auth login` 時瀏覽器若還登入著原本的 claude.ai 帳號，授權會直接沿用它。先在瀏覽器登出 claude.ai（或用無痕視窗開登入網址）再重新登入。擴充套件偵測到兩個帳號是同一個登入時會跳出警告。
 - **選設定目錄時被擋下**：`.claude/projects/` 底下是 Claude Code 存放對話紀錄的資料夾，不能當作帳號的設定目錄；請選目錄本身（例如 `~/.claude-work`）。
