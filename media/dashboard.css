@@ -1,0 +1,154 @@
+:root {
+  --ok: var(--vscode-progressBar-background, #0e70c0);
+  --warn: #fab219;
+  --critical: #d03b3b;
+  --good: #0ca30c;
+  --muted: var(--vscode-descriptionForeground);
+  --border: var(--vscode-widget-border, var(--vscode-panel-border, rgba(128, 128, 128, 0.25)));
+  --card: var(--vscode-sideBar-background, var(--vscode-editor-background));
+  --id0: var(--vscode-charts-blue, #3794ff);
+  --id1: var(--vscode-charts-purple, #b180d7);
+  --id2: var(--vscode-terminal-ansiCyan, #29b8db);
+  --id3: var(--vscode-charts-orange, #d18616);
+  --id4: var(--vscode-terminal-ansiMagenta, #bc3fbc);
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  padding: 0;
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size, 13px);
+  color: var(--vscode-foreground);
+  background: transparent;
+}
+
+.layout-panel #app { padding: 16px 20px 24px; max-width: 1400px; }
+.layout-sidebar #app { padding: 8px 10px 16px; }
+.pad { padding: 12px; }
+.muted { color: var(--muted); }
+.small { font-size: 0.92em; }
+
+/* ── toolbar ─────────────────────────────────────── */
+.toolbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+.toolbar h1 { font-size: 1.15em; font-weight: 600; margin: 0 6px 0 0; }
+.layout-sidebar .toolbar h1 { display: none; }
+.spacer { flex: 1; }
+.chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 1px 8px; border-radius: 10px; font-size: 0.85em;
+  border: 1px solid var(--border); color: var(--muted);
+}
+.chip.lock { color: var(--vscode-foreground); }
+
+button {
+  font: inherit; cursor: pointer; border: 1px solid transparent; border-radius: 3px;
+  padding: 3px 9px; color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground);
+}
+button:hover { background: var(--vscode-button-secondaryHoverBackground); }
+button.primary { color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
+button.primary:hover { background: var(--vscode-button-hoverBackground); }
+button.icon { padding: 2px 7px; background: transparent; color: var(--vscode-foreground); }
+button.icon:hover { background: var(--vscode-toolbar-hoverBackground, rgba(128,128,128,.2)); }
+button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+button:disabled { opacity: .5; cursor: default; }
+
+/* ── banner ──────────────────────────────────────── */
+.banner {
+  display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+  padding: 8px 10px; margin-bottom: 10px; border-radius: 4px;
+  border: 1px solid var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent);
+}
+.banner .msg { flex: 1; min-width: 180px; }
+.hint {
+  margin-top: 12px; padding: 8px 10px; border-radius: 4px; border: 1px dashed var(--border);
+  display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+}
+.hint .msg { flex: 1; min-width: 180px; }
+
+/* ── cards ───────────────────────────────────────── */
+.grid { display: grid; gap: 12px; grid-template-columns: 1fr; }
+.layout-panel .grid { grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); }
+
+.card {
+  border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px 10px;
+  background: var(--card); position: relative;
+}
+.card.active { border-color: var(--vscode-focusBorder); box-shadow: inset 3px 0 0 var(--vscode-focusBorder); }
+
+.card header { margin-bottom: 8px; }
+.title { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.title h2 { font-size: 1.05em; margin: 0; font-weight: 600; }
+.dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.c0 .dot { background: var(--id0); } .c1 .dot { background: var(--id1); } .c2 .dot { background: var(--id2); }
+.c3 .dot { background: var(--id3); } .c4 .dot { background: var(--id4); }
+.badge { font-size: 0.78em; padding: 0 6px; border-radius: 8px; border: 1px solid var(--border); color: var(--muted); line-height: 1.6; }
+.badge.on { color: var(--vscode-badge-foreground); background: var(--vscode-badge-background); border-color: transparent; }
+.badge.rec { color: var(--vscode-foreground); border-color: var(--good); }
+.sub { color: var(--muted); font-size: 0.88em; margin-top: 2px; overflow-wrap: anywhere; }
+
+/* ── meters ──────────────────────────────────────── */
+.meter { margin: 8px 0 2px; --fill: var(--ok); }
+.meter.sev-warn { --fill: var(--warn); }
+.meter.sev-critical { --fill: var(--critical); }
+.mrow { display: flex; align-items: baseline; gap: 8px; }
+.mlabel { flex: 1; }
+.mval { font-variant-numeric: tabular-nums; font-weight: 600; }
+.mstate { font-size: 0.82em; color: var(--vscode-foreground); }
+.track { height: 8px; border-radius: 4px; margin-top: 4px; overflow: hidden; background: color-mix(in srgb, var(--fill) 22%, transparent); }
+.fill { height: 100%; width: 0; border-radius: 4px; background: var(--fill); transition: width .3s ease; }
+.mreset { color: var(--muted); font-size: 0.85em; margin-top: 3px; font-variant-numeric: tabular-nums; }
+.meter.nodata .mval { color: var(--muted); font-weight: normal; }
+
+details.more-limits { margin-top: 6px; }
+details.more-limits > summary { cursor: pointer; color: var(--muted); font-size: 0.88em; }
+details.more-limits .meter { margin-left: 2px; }
+
+.eta { margin-top: 8px; font-size: 0.9em; display: flex; gap: 6px; align-items: baseline; }
+.eta.bad { color: var(--vscode-foreground); }
+.eta .sym { font-size: 0.9em; }
+
+/* ── sparkline ───────────────────────────────────── */
+.spark { margin-top: 10px; }
+.spark .cap { color: var(--muted); font-size: 0.82em; margin-bottom: 2px; display: flex; justify-content: space-between; }
+.spark svg { width: 100%; height: 38px; display: block; overflow: visible; }
+.spark .line { fill: none; stroke: var(--ok); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.spark .base { stroke: var(--border); stroke-width: 1; }
+.spark .guide { stroke: var(--warn); stroke-width: 1; stroke-dasharray: 3 3; opacity: .6; }
+.spark .hit { fill: transparent; }
+.spark .marker { fill: var(--ok); stroke: var(--card); stroke-width: 2; }
+
+.tip {
+  position: fixed; z-index: 10; pointer-events: none; padding: 3px 7px; border-radius: 3px; font-size: 0.85em;
+  background: var(--vscode-editorHoverWidget-background); color: var(--vscode-editorHoverWidget-foreground);
+  border: 1px solid var(--vscode-editorHoverWidget-border); white-space: nowrap;
+}
+
+/* ── meta / actions ──────────────────────────────── */
+.meta { margin-top: 8px; display: flex; flex-direction: column; gap: 3px; font-size: 0.88em; }
+.meta .row { color: var(--muted); }
+.err { color: var(--vscode-errorForeground); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.live { color: var(--vscode-foreground); }
+.live::before { content: '● '; color: var(--good); }
+
+.actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; align-items: center; }
+details.menu { position: relative; }
+details.menu > summary { list-style: none; cursor: pointer; padding: 2px 8px; border-radius: 3px; }
+details.menu > summary::-webkit-details-marker { display: none; }
+details.menu > summary:hover { background: var(--vscode-toolbar-hoverBackground, rgba(128,128,128,.2)); }
+details.menu .items {
+  position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; min-width: 170px; padding: 4px;
+  display: flex; flex-direction: column; gap: 2px;
+  background: var(--vscode-menu-background, var(--vscode-editorWidget-background));
+  border: 1px solid var(--vscode-menu-border, var(--border)); border-radius: 4px; box-shadow: 0 2px 8px rgba(0,0,0,.3);
+}
+.layout-sidebar details.menu .items { right: auto; left: 0; }
+details.menu .items button { text-align: left; background: transparent; color: var(--vscode-menu-foreground, var(--vscode-foreground)); }
+details.menu .items button:hover { background: var(--vscode-menu-selectionBackground, var(--vscode-list-hoverBackground)); color: var(--vscode-menu-selectionForeground, inherit); }
+details.menu .items button.danger { color: var(--vscode-errorForeground); }
+
+@media (forced-colors: active) {
+  .fill { background: CanvasText; }
+  .track { border: 1px solid CanvasText; }
+}

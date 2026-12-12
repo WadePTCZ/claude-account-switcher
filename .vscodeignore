@@ -1,0 +1,9 @@
+src/**
+test-integration/**
+out/test/**
+**/*.map
+**/*.ts
+tsconfig.json
+media/icon-source.svg
+node_modules/**
+.gitignore
