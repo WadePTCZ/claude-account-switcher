@@ -72,6 +72,10 @@ export const config = {
       '這是從另一個帳號交接過來的工作。請先閱讀交接文件 {file} 了解先前的任務與進度，然後接續完成尚未完成的部分。'
     );
   },
+  /** Continue the same conversation on another account instead of Claude Code stopping to ask. */
+  get allowAccountSwitch(): boolean {
+    return cfg().get<boolean>('handoff.allowAccountSwitch', true);
+  },
   get syncOfficialExtension(): boolean {
     return cfg().get<boolean>('officialExtension.syncEnvironment', true);
   },

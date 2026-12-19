@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.0 — 2026-12-20
+
+- 修正：Claude Code 2.1.339 起會記錄每段對話屬於哪個帳號／組織，「切換並接續對話」換到另一個帳號後，官方面板會顯示「Nothing was sent: This session can't continue on your current sign-in」，終端機的 `claude --resume` 也會停下來詢問。現在會直接用新帳號延續**同一段對話**，不必另開副本
+  - 以 `claude --resume` 開的終端機會設定 `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`
+  - 官方面板：把 `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` 寫入 `claudeCode.environmentVariables`（官方擴充套件每次啟動 Claude Code 都會讀取；需開啟 `claudeAccounts.officialExtension.syncEnvironment`）
+- 新設定 `claudeAccounts.handoff.allowAccountSwitch`（預設開啟）。先前的對話內容會用新帳號送出，新帳號所屬組織的管理員可能看得到；關閉後改由 Claude Code 詢問，並從 `claudeCode.environmentVariables` 移除這一項
+
 ## 1.2.1 — 2026-12-01
 
 - 修正：`claude` 不在 PATH 上時（例如原生安裝的 `%USERPROFILE%\.local\bin` 沒加進 PATH，或只裝了官方 VS Code 擴充套件），登入與 Claude 終端機會出現「'claude' 不是內部或外部命令」。現在會自動改用 `~/.local/bin` 或官方擴充套件內附的 claude 執行檔

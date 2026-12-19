@@ -7,6 +7,13 @@
 import * as fsp from 'fs/promises';
 import * as path from 'path';
 
+/**
+ * Claude Code 2.1.339+ records the account / organization that owns each session and stops before the
+ * conversation continues on another one ("This session belongs to another account"; VS Code panel: "This
+ * session can't continue on your current sign-in"). Set to 1, the same session continues on the current sign-in.
+ */
+export const ACCOUNT_DIALOG_ENV = 'CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG';
+
 export interface FindClaudeOptions {
   home: string;
   /** Install folders of the official Claude Code VS Code extension; it ships resources/native-binary/claude. */

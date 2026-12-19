@@ -7,6 +7,7 @@
  */
 import * as vscode from 'vscode';
 import { fetchProfile } from '../core/anthropicApi';
+import { ACCOUNT_DIALOG_ENV } from '../core/claudeCli';
 import { AccountIdentity, identityFromOAuthAccount, mergeIdentity, readOAuthAccountRaw, writeOAuthAccount } from '../core/accountInfo';
 import { isExpired, parseCredentialBlob, primaryCredentialLocation, readCredentials } from '../core/credentials';
 import { defaultConfigDir, envValueForConfigDir } from '../core/paths';
@@ -50,7 +51,10 @@ export class AccountSwitcher {
     return this.syncOfficialExtension(value);
   }
 
-  /** Mirror CLAUDE_CONFIG_DIR into `claudeCode.environmentVariables`. Returns true if settings changed. */
+  /**
+   * Mirror CLAUDE_CONFIG_DIR and the account-dialog switch (handoff.allowAccountSwitch) into
+   * `claudeCode.environmentVariables`. Returns true if settings changed.
+   */
   private async syncOfficialExtension(value: string | undefined): Promise<boolean> {
     if (!config.syncOfficialExtension || !vscode.extensions.getExtension(OFFICIAL_EXTENSION_ID)) return false;
     let target = config.officialExtensionTarget;
@@ -59,11 +63,14 @@ export class AccountSwitcher {
       const c = vscode.workspace.getConfiguration('claudeCode');
       const inspected = c.inspect<any[]>('environmentVariables');
       const current = (target === vscode.ConfigurationTarget.Global ? inspected?.globalValue : inspected?.workspaceValue) ?? [];
-      const next = (Array.isArray(current) ? current : []).filter((e) => e?.name !== 'CLAUDE_CONFIG_DIR');
+      const allowSwitch = config.allowAccountSwitch;
+      const next = (Array.isArray(current) ? current : []).filter((e) => e?.name !== 'CLAUDE_CONFIG_DIR' && e?.name !== ACCOUNT_DIALOG_ENV);
       if (value) next.push({ name: 'CLAUDE_CONFIG_DIR', value });
+      // The panel reads this list each time it starts Claude Code, so a reopened conversation goes on under the new account.
+      if (allowSwitch) next.push({ name: ACCOUNT_DIALOG_ENV, value: '1' });
       if (JSON.stringify(next) === JSON.stringify(current)) return false;
       await c.update('environmentVariables', next.length ? next : undefined, target);
-      log.info(`已更新 claudeCode.environmentVariables（CLAUDE_CONFIG_DIR=${value ?? '未設定'}）`);
+      log.info(`已更新 claudeCode.environmentVariables（CLAUDE_CONFIG_DIR=${value ?? '未設定'}，${ACCOUNT_DIALOG_ENV}=${allowSwitch ? '1' : '未設定'}）`);
       return true;
     } catch (err) {
       log.warn(`無法同步官方 Claude Code 擴充套件設定：${errMsg(err)}`);

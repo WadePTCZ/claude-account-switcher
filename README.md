@@ -39,10 +39,10 @@
 
 ## 安裝
 
-到 [GitHub Releases](https://github.com/WadePTCZ/claude-account-switcher/releases) 下載 `claude-account-switcher-1.2.1.vsix`，再用下列任一方式安裝：
+到 [GitHub Releases](https://github.com/WadePTCZ/claude-account-switcher/releases) 下載 `claude-account-switcher-1.3.0.vsix`，再用下列任一方式安裝：
 
 ```bash
-code --install-extension claude-account-switcher-1.2.1.vsix
+code --install-extension claude-account-switcher-1.3.0.vsix
 ```
 
 或在 VS Code 擴充功能面板右上角「⋯ → 從 VSIX 安裝」。
@@ -85,6 +85,17 @@ code --install-extension claude-account-switcher-1.2.1.vsix
 - 若該對話仍在原帳號的 Claude Code 中執行，會先提醒你 `/exit`（或替你關閉由本擴充套件開啟的終端機），避免兩邊同時寫入。
 - 來回接續時會比對紀錄：目標較新就直接接續；兩邊各自繼續過（分岔）則詢問是否覆蓋，並先備份成 `.bak`。
 - 本機 token 統計會依交接時間點，把複製過去的歷史記在實際產生它的帳號上。
+
+### 對話屬於哪個帳號（Claude Code 2.1.339 起）
+
+Claude Code 會在對話紀錄裡記下開始這段對話的帳號與組織，換到別的帳號接續時會先停下來：官方面板顯示「Nothing was sent: This session can't continue on your current sign-in」（選項是 Sign in 或 Continue in a copy），終端機的 `claude --resume` 則會詢問。
+
+1.3.0 起，設定 `claudeAccounts.handoff.allowAccountSwitch`（預設開啟）會讓 Claude Code 直接用新帳號延續**同一段對話**：
+
+- 本擴充套件以 `claude --resume` 開的終端機會設定 `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`。
+- 官方面板：把 `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` 寫入官方擴充套件的 `claudeCode.environmentVariables`（官方擴充套件每次啟動 Claude Code 都會讀取，需開啟 `claudeAccounts.officialExtension.syncEnvironment`）。
+
+注意：先前的對話內容會用新帳號送出，新帳號所屬組織的管理員可能看得到。不想這樣時關閉此設定，換帳號時就會由 Claude Code 詢問（登入原帳號，或另開一份副本）。對話仍會記在原帳號名下，所以之後每次在別的帳號開啟都會沿用這個設定。少數組織會限制對話保留期限，這類對話 Claude Code 仍不允許在其他帳號讀取。
 
 ## 在官方 Claude Code 面板接續（切換模式）
 
@@ -192,7 +203,8 @@ code --install-extension claude-account-switcher-1.2.1.vsix
 | `claudeAccounts.handoff.openIn` | `auto` | 接續時開在哪裡：`auto`（可行時用官方面板）/ `panel` / `terminal` |
 | `claudeAccounts.handoff.panelPrompt` | （空） | 在面板重開對話時預先帶入輸入框的文字，例如 `繼續` |
 | `claudeAccounts.handoff.briefPrompt` | （中文預設） | 精簡交接的第一句話，`{file}` 代入交接文件路徑 |
-| `claudeAccounts.officialExtension.syncEnvironment` | `true` | 隔離模式同步官方擴充套件的 `CLAUDE_CONFIG_DIR` |
+| `claudeAccounts.handoff.allowAccountSwitch` | `true` | 換帳號後直接延續同一段對話（設定 `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`），見「對話屬於哪個帳號」 |
+| `claudeAccounts.officialExtension.syncEnvironment` | `true` | 同步官方擴充套件的 `claudeCode.environmentVariables`：隔離模式的 `CLAUDE_CONFIG_DIR`，以及 `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG` |
 | `claudeAccounts.officialExtension.settingsTarget` | `user` | 同步寫入使用者或工作區設定 |
 | `claudeAccounts.sharedConfig.items` | settings.json、CLAUDE.md… | 共用設定時連結的項目 |
 | `claudeAccounts.statusBar.windows` | `both` | 狀態列顯示 5h / 7d |
@@ -204,6 +216,7 @@ code --install-extension claude-account-switcher-1.2.1.vsix
 - 隔離模式下不搬動任何憑證，登入與 token 更新都由 Claude Code 自己處理（除非你按「更新 Token」或把 `tokenRefresh` 設為 `all`）。
 - 切換模式下，非使用中帳號的憑證存在 VS Code SecretStorage（macOS Keychain / Windows 認證管理員 / libsecret 加密）。
 - 本擴充套件不會刪除任何設定目錄；「移除帳號」只是從清單移除。
+- 換帳號接續同一段對話時，先前的對話內容會用新帳號送出，新帳號所屬組織的管理員可能看得到。不想這樣時，關閉 `claudeAccounts.handoff.allowAccountSwitch`。
 
 ## 疑難排解
 
@@ -211,6 +224,7 @@ code --install-extension claude-account-switcher-1.2.1.vsix
 - **登入時瀏覽器沒有自動開啟**：切到終端機分頁「Claude 登入 · <帳號名稱>」，Claude Code 會在那裡顯示登入網址；按住 Ctrl 點網址（或複製到瀏覽器）完成登入。頁面若顯示一段代碼，貼回終端機。
 - **新增的帳號其實是同一個登入**：執行 `claude auth login` 時瀏覽器若還登入著原本的 claude.ai 帳號，授權會直接沿用它。先在瀏覽器登出 claude.ai（或用無痕視窗開登入網址）再重新登入。擴充套件偵測到兩個帳號是同一個登入時會跳出警告。
 - **選設定目錄時被擋下**：`.claude/projects/` 底下是 Claude Code 存放對話紀錄的資料夾，不能當作帳號的設定目錄；請選目錄本身（例如 `~/.claude-work`）。
+- **換帳號後面板顯示「This session can't continue on your current sign-in」**：確認 `claudeAccounts.handoff.allowAccountSwitch` 與 `claudeAccounts.officialExtension.syncEnvironment` 都開著，且使用者（或工作區，依 `officialExtension.settingsTarget`）設定的 `claudeCode.environmentVariables` 裡有 `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG`。在寫入之前就開著的分頁，執行中的 Claude Code 沒有這個變數：用「在目前帳號重新開啟面板中的對話」重開分頁，或重新載入視窗。仍不行時，改用「在終端機接續」。
 - **想看詳細紀錄**：執行指令「顯示紀錄」，或開啟輸出面板的「Claude Accounts」。
 
 ## 已知限制

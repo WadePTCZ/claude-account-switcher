@@ -94,7 +94,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<Claude
         if (pick) void vscode.commands.executeCommand('workbench.action.reloadWindow');
       }
       if (e.affectsConfiguration('claudeAccounts.usage') || e.affectsConfiguration('claudeAccounts.localStats')) void monitor.refresh();
-      if (e.affectsConfiguration('claudeAccounts.officialExtension')) void switcher.applyEnvironment();
+      if (e.affectsConfiguration('claudeAccounts.officialExtension') || e.affectsConfiguration('claudeAccounts.handoff.allowAccountSwitch')) {
+        void switcher.applyEnvironment();
+      }
       statusBar.render();
     }),
   );

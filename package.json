@@ -2,7 +2,7 @@
   "name": "claude-account-switcher",
   "displayName": "Claude Account Switcher",
   "description": "管理多組 Claude Code 帳號（個人 Pro / 公司 Team），一鍵切換、監控 5 小時 / 7 天用量與重置時間，切換時接續同一段對話。",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "publisher": "gilbertli",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -517,10 +517,15 @@
           "default": "",
           "markdownDescription": "精簡交接時給新對話的第一句話，`{file}` 會換成交接文件路徑。留空使用預設的中文提示。"
         },
+        "claudeAccounts.handoff.allowAccountSwitch": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "換帳號接續時，直接用新帳號延續**同一段對話**，不另開副本。Claude Code 2.1.339 起會記錄每段對話屬於哪個帳號／組織，換帳號後會擋下（官方面板顯示「This session can't continue on your current sign-in」）。開啟時，本擴充套件以 `claude --resume` 開的終端機會設定 `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`，並寫入官方擴充套件的 `claudeCode.environmentVariables`（需開啟 `officialExtension.syncEnvironment`）。**注意**：先前的對話內容會用新帳號送出，新帳號所屬組織的管理員可能看得到。關閉後由 Claude Code 詢問（登入原帳號或另開副本），並從 `claudeCode.environmentVariables` 移除這一項。"
+        },
         "claudeAccounts.officialExtension.syncEnvironment": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "隔離模式下，切換帳號時同步更新官方 Claude Code 擴充套件的 `claudeCode.environmentVariables`（CLAUDE_CONFIG_DIR）。官方擴充套件對此支援不完整，若面板仍用錯帳號，請改用「切換模式」。"
+          "markdownDescription": "同步更新官方 Claude Code 擴充套件的 `claudeCode.environmentVariables`：隔離模式下切換帳號時的 `CLAUDE_CONFIG_DIR`，以及 `handoff.allowAccountSwitch` 開啟時的 `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`（兩種模式都會寫入）。官方擴充套件對 `CLAUDE_CONFIG_DIR` 支援不完整，若面板仍用錯帳號，請改用「切換模式」。"
         },
         "claudeAccounts.officialExtension.settingsTarget": {
           "type": "string",

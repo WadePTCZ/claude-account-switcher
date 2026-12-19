@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { findClaudeExecutable } from '../core/claudeCli';
+import { ACCOUNT_DIALOG_ENV, findClaudeExecutable } from '../core/claudeCli';
 import { envValueForConfigDir, homeDir } from '../core/paths';
 import { buildClaudeCommand, detectShellKind, quoteExecutable, ShellKind } from '../core/shell';
 import { config } from './config';
@@ -50,10 +50,12 @@ export class ClaudeTerminals implements vscode.Disposable {
 
   open(profile: Profile, opts: { cwd?: string; args?: string[]; sessionId?: string; title?: string } = {}): vscode.Terminal {
     const envValue = this.envValue(profile);
+    // A resumed conversation may have started on another account; without this Claude Code stops before sending.
+    const allowSwitch = config.allowAccountSwitch && !!opts.args?.includes('--resume');
     const term = vscode.window.createTerminal({
       name: opts.title ?? `Claude · ${profile.label}`,
       cwd: opts.cwd ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
-      env: { CLAUDE_CONFIG_DIR: envValue ?? null },
+      env: { CLAUDE_CONFIG_DIR: envValue ?? null, ...(allowSwitch ? { [ACCOUNT_DIALOG_ENV]: '1' } : {}) },
       iconPath: new vscode.ThemeIcon('account'),
       color: new vscode.ThemeColor(COLORS[profile.colorIndex % COLORS.length]),
     });
